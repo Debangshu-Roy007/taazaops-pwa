@@ -1,52 +1,103 @@
-import { useState, type FormEvent } from 'react';
-import { Barcode, Plus, RotateCcw, Sparkles } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Barcode, BookmarkPlus, Plus, RotateCcw, Sparkles } from 'lucide-react';
 import {
   CATEGORIES,
   PRESET_ITEMS,
   QUANTITY_CHIPS,
   QUICK_HOURS,
 } from '../lib/catalog';
-import type { BarcodeMapping, Category } from '../lib/types';
+import type { Translations } from '../lib/i18n';
+import type { BarcodeMapping, Category, PresetItem } from '../lib/types';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface BatchLoggerProps {
   customBarcodes: BarcodeMapping[];
+  customItems: PresetItem[];
+  defaultCategory?: Category;
+  t: Translations;
   onSaveBarcode: (mapping: BarcodeMapping) => void;
-  onAdd: (payload: { name: string; category: Category; hours: number; qty: number }) => void;
+  onSaveCustomItem: (item: PresetItem) => void;
+  onAdd: (payload: {
+    name: string;
+    category: Category;
+    hours: number;
+    qty: number;
+    unitPrice?: number;
+  }) => void;
 }
 
 export function BatchLogger({
   customBarcodes,
+  customItems,
+  defaultCategory = 'Sweets/Chhena',
+  t,
   onSaveBarcode,
+  onSaveCustomItem,
   onAdd,
 }: BatchLoggerProps) {
-  const [category, setCategory] = useState<Category>('Sweets/Chhena');
+  const [category, setCategory] = useState<Category>(defaultCategory);
   const [isCustomMode, setIsCustomMode] = useState(false);
-  const [name, setName] = useState('Rasgulla');
-  const [hours, setHours] = useState<string>('8');
+  const [name, setName] = useState(() => {
+    const first = PRESET_ITEMS.find((i) => i.category === defaultCategory);
+    return first?.name ?? 'Rasgulla';
+  });
+  const [hours, setHours] = useState<string>(() => {
+    const first = PRESET_ITEMS.find((i) => i.category === defaultCategory);
+    return String(first?.hours ?? 8);
+  });
+  const [unitPrice, setUnitPrice] = useState<string>(() => {
+    const first = PRESET_ITEMS.find((i) => i.category === defaultCategory);
+    return first?.defaultPrice ? String(first.defaultPrice) : '';
+  });
   const [qty, setQty] = useState<number>(20);
   const [error, setError] = useState<string>('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<string>('');
 
-  const categoryPresets = PRESET_ITEMS.filter((item) => item.category === category);
+  useEffect(() => {
+    setCategory(defaultCategory);
+    const first =
+      customItems.find((i) => i.category === defaultCategory) ??
+      PRESET_ITEMS.find((i) => i.category === defaultCategory);
+    if (first) {
+      setIsCustomMode(false);
+      setName(first.name);
+      setHours(String(first.hours));
+      setUnitPrice(first.defaultPrice ? String(first.defaultPrice) : '');
+    }
+  }, [defaultCategory]);
+
+  const categoryPresets = [
+    ...PRESET_ITEMS.filter((item) => item.category === category),
+    ...customItems.filter(
+      (item) =>
+        item.category === category &&
+        !PRESET_ITEMS.some(
+          (p) => p.name.toLowerCase() === item.name.toLowerCase()
+        )
+    ),
+  ];
 
   const selectCategory = (cat: Category) => {
     setCategory(cat);
     setScanNotice('');
     if (!isCustomMode) {
-      const first = PRESET_ITEMS.find((i) => i.category === cat);
+      const first =
+        PRESET_ITEMS.find((i) => i.category === cat) ??
+        customItems.find((i) => i.category === cat);
       if (first) {
         setName(first.name);
         setHours(String(first.hours));
+        setUnitPrice(first.defaultPrice ? String(first.defaultPrice) : '');
       }
     }
   };
 
-  const selectPreset = (presetName: string, presetHours: number) => {
+  const selectPreset = (preset: PresetItem) => {
     setIsCustomMode(false);
-    setName(presetName);
-    setHours(String(presetHours));
+    setName(preset.name);
+    setHours(String(preset.hours));
+    setUnitPrice(preset.defaultPrice ? String(preset.defaultPrice) : '');
     setError('');
     setScanNotice('');
   };
@@ -63,10 +114,47 @@ export function BatchLogger({
     );
   };
 
+  const parseOptionalPrice = (): number | undefined => {
+    const trimmed = unitPrice.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return undefined;
+    return Math.round(n * 100) / 100;
+  };
+
+  const handleSaveAsPreset = () => {
+    const trimmedName = name.trim();
+    const parsedHours = Number(hours);
+    if (!trimmedName) {
+      setError('Enter an item name before saving to presets.');
+      return;
+    }
+    if (!Number.isFinite(parsedHours) || parsedHours <= 0) {
+      setError('Enter a valid shelf life in hours (greater than 0).');
+      return;
+    }
+    const price = parseOptionalPrice();
+    onSaveCustomItem({
+      name: trimmedName,
+      category,
+      hours: parsedHours,
+      defaultPrice: price,
+    });
+    setIsCustomMode(false);
+    setScanNotice(
+      `Saved "${trimmedName}" to ${t.categories[category]} presets${
+        price ? ` (₹${price}/unit)` : ''
+      }.`
+    );
+    setError('');
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     const trimmedName = name.trim();
     const parsedHours = Number(hours);
+    const trimmedPrice = unitPrice.trim();
+    const parsedPrice = trimmedPrice ? Number(trimmedPrice) : undefined;
 
     if (!trimmedName) {
       setError('Enter an item name or tap a preset.');
@@ -74,6 +162,13 @@ export function BatchLogger({
     }
     if (!Number.isFinite(parsedHours) || parsedHours <= 0) {
       setError('Enter a valid shelf life in hours (greater than 0).');
+      return;
+    }
+    if (
+      trimmedPrice !== '' &&
+      (parsedPrice === undefined || !Number.isFinite(parsedPrice) || parsedPrice < 0)
+    ) {
+      setError('Enter a valid Rupee price or leave it blank.');
       return;
     }
     if (!Number.isFinite(qty) || qty <= 0) {
@@ -88,6 +183,10 @@ export function BatchLogger({
       category,
       hours: parsedHours,
       qty: Math.round(qty),
+      unitPrice:
+        parsedPrice !== undefined && parsedPrice > 0
+          ? Math.round(parsedPrice * 100) / 100
+          : undefined,
     });
   };
 
@@ -97,13 +196,11 @@ export function BatchLogger({
       className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
     >
       <div className="flex items-center justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <h2 id="logger-heading" className="text-lg font-bold text-slate-900">
-            Quick Batch Logger
+            {t.quickBatchLogger}
           </h2>
-          <p className="text-xs text-slate-500">
-            Pick a category, tap a preset or custom item, and log units in seconds.
-          </p>
+          <p className="text-xs text-slate-500">{t.quickBatchSubtitle}</p>
         </div>
         <button
           type="button"
@@ -111,14 +208,14 @@ export function BatchLogger({
           className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-green-600 bg-green-50 px-3.5 py-2 text-sm font-semibold text-green-800 hover:bg-green-100 transition whitespace-nowrap shrink-0"
         >
           <Barcode className="h-4 w-4" aria-hidden="true" />
-          Scan Barcode
+          {t.scanBarcode}
         </button>
       </div>
 
       {/* Category Tabs */}
       <div className="mt-4">
         <span className="block text-xs font-semibold text-slate-600 mb-2">
-          1. Category
+          {t.stepCategory}
         </span>
         <div className="flex flex-wrap gap-2" role="group" aria-label="Food categories">
           {CATEGORIES.map((cat) => {
@@ -135,7 +232,7 @@ export function BatchLogger({
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                {cat}
+                {t.categories[cat]}
               </button>
             );
           })}
@@ -146,7 +243,7 @@ export function BatchLogger({
       <div className="mt-4">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-xs font-semibold text-slate-600">
-            2. Preset Items ({category})
+            {t.stepPresetItems} ({t.categories[category]})
           </span>
           <button
             type="button"
@@ -154,6 +251,7 @@ export function BatchLogger({
               setIsCustomMode((prev) => !prev);
               if (!isCustomMode) {
                 setName('');
+                setUnitPrice('');
                 setScanNotice('');
               }
             }}
@@ -164,7 +262,7 @@ export function BatchLogger({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            {isCustomMode ? 'Custom Item Active' : '+ Custom Item'}
+            {isCustomMode ? t.customItemActive : t.customItem}
           </button>
         </div>
 
@@ -173,9 +271,9 @@ export function BatchLogger({
             const selected = !isCustomMode && name === item.name;
             return (
               <button
-                key={item.name}
+                key={`${item.category}-${item.name}`}
                 type="button"
-                onClick={() => selectPreset(item.name, item.hours)}
+                onClick={() => selectPreset(item)}
                 aria-pressed={selected}
                 className={`min-h-[52px] flex flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition ${
                   selected
@@ -186,6 +284,7 @@ export function BatchLogger({
                 <span className="text-sm font-bold leading-tight">{item.name}</span>
                 <span className="text-xs text-slate-500 mt-0.5 font-mono-num">
                   {item.hours}h shelf life
+                  {item.defaultPrice ? ` · ₹${item.defaultPrice}` : ''}
                 </span>
               </button>
             );
@@ -203,11 +302,11 @@ export function BatchLogger({
           </div>
         )}
 
-        {/* Item Name + Shelf Life */}
+        {/* Item Name + Shelf Life + Optional Rupee Price */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div className="sm:col-span-7">
+          <div className="sm:col-span-5">
             <label htmlFor="batch-item-name" className="block text-xs font-semibold text-slate-600">
-              Item Name
+              {t.itemNameLabel}
             </label>
             <input
               id="batch-item-name"
@@ -218,14 +317,14 @@ export function BatchLogger({
                 setIsCustomMode(true);
                 setError('');
               }}
-              placeholder="e.g. Kesar Sandesh"
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 focus:border-green-600 focus:outline-none"
+              placeholder={t.itemNamePlaceholder}
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 focus:border-green-600 focus:outline-none"
             />
           </div>
 
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-3">
             <label htmlFor="batch-shelf-hours" className="block text-xs font-semibold text-slate-600">
-              Shelf Life (hours)
+              {t.shelfLifeHours}
             </label>
             <input
               id="batch-shelf-hours"
@@ -237,14 +336,44 @@ export function BatchLogger({
                 setHours(e.target.value);
                 setError('');
               }}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-4">
+            <label htmlFor="batch-unit-price" className="block text-xs font-semibold text-slate-600">
+              {t.unitPriceOptional}
+            </label>
+            <input
+              id="batch-unit-price"
+              type="number"
+              min="0"
+              step="any"
+              value={unitPrice}
+              onChange={(e) => {
+                setUnitPrice(e.target.value);
+                setError('');
+              }}
+              placeholder={t.unitPricePlaceholder}
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
             />
           </div>
         </div>
 
+        {isCustomMode && name.trim().length > 0 && (
+          <button
+            type="button"
+            onClick={handleSaveAsPreset}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5 text-green-700" aria-hidden="true" />
+            {t.saveCustomPreset}
+          </button>
+        )}
+
         {/* Quick shelf-life hour chips */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs text-slate-500 mr-1">Hours:</span>
+          <span className="text-xs text-slate-500 mr-1">{t.hoursLabel}</span>
           {QUICK_HOURS.map((h) => (
             <button
               key={h}
@@ -265,7 +394,7 @@ export function BatchLogger({
         <div>
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <label htmlFor="batch-qty-input" className="text-xs font-semibold text-slate-600">
-              3. Batch Quantity (tap chips to add)
+              {t.stepQuantity}
             </label>
             <button
               type="button"
@@ -273,7 +402,7 @@ export function BatchLogger({
               className="inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear qty
+              {t.clearQty}
             </button>
           </div>
 
@@ -306,7 +435,7 @@ export function BatchLogger({
               }}
               className="w-32 min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-base font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
             />
-            <span className="text-sm text-slate-500">units in this fresh batch</span>
+            <span className="text-sm text-slate-500">{t.unitsInBatch}</span>
           </div>
         </div>
 
@@ -321,7 +450,7 @@ export function BatchLogger({
           className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 text-base font-bold text-white shadow-sm hover:bg-green-700 active:scale-[0.99] transition"
         >
           <Plus className="h-5 w-5" aria-hidden="true" />
-          Log Fresh Batch ({qty} units)
+          {t.logFreshBatch} ({qty} {t.units})
         </button>
       </form>
 

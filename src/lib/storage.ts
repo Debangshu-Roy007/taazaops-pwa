@@ -1,12 +1,25 @@
-import type { BarcodeMapping, Batch, SaleRecord, WasteRecord } from './types';
+import type {
+  BarcodeMapping,
+  Batch,
+  LanguageCode,
+  PresetItem,
+  SaleRecord,
+  ShopProfile,
+  WasteRecord,
+} from './types';
+
+export const DEFAULT_SHOP_NAME = 'My Fresh Shop';
 
 const KEYS = {
   batches: 'taazaops_batches_v1',
   sales: 'taazaops_sales_v1',
   waste: 'taazaops_waste_v1',
   shop: 'taazaops_shop_v1',
+  shopProfile: 'taazaops_shop_profile_v1',
   shopId: 'taazaops_shop_id_v1',
   customBarcodes: 'taazaops_barcodes_v1',
+  customItems: 'taazaops_custom_items_v1',
+  language: 'taazaops_lang_v1',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -51,11 +64,46 @@ export function saveWaste(waste: WasteRecord[]): void {
   writeJson(KEYS.waste, waste);
 }
 
+export function hasSavedShopSetup(): boolean {
+  try {
+    return Boolean(
+      localStorage.getItem(KEYS.shopProfile) || localStorage.getItem(KEYS.shop)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function loadShopProfile(): ShopProfile {
+  const stored = readJson<Partial<ShopProfile> | null>(KEYS.shopProfile, null);
+  const legacyShop = (() => {
+    try {
+      return localStorage.getItem(KEYS.shop);
+    } catch {
+      return null;
+    }
+  })();
+
+  return {
+    shopName:
+      (stored?.shopName && stored.shopName.trim()) ||
+      (legacyShop && legacyShop.trim()) ||
+      DEFAULT_SHOP_NAME,
+    shopType: stored?.shopType ?? 'Sweet Shop',
+    setupCompleted: Boolean(stored?.setupCompleted || legacyShop),
+  };
+}
+
+export function saveShopProfile(profile: ShopProfile): void {
+  writeJson(KEYS.shopProfile, profile);
+  saveShop(profile.shopName);
+}
+
 export function loadShop(): string {
   try {
-    return localStorage.getItem(KEYS.shop) || 'Annapurna Fresh & Sweets';
+    return localStorage.getItem(KEYS.shop) || DEFAULT_SHOP_NAME;
   } catch {
-    return 'Annapurna Fresh & Sweets';
+    return DEFAULT_SHOP_NAME;
   }
 }
 
@@ -88,4 +136,30 @@ export function loadCustomBarcodes(): BarcodeMapping[] {
 
 export function saveCustomBarcodes(list: BarcodeMapping[]): void {
   writeJson(KEYS.customBarcodes, list);
+}
+
+export function loadCustomItems(): PresetItem[] {
+  return readJson<PresetItem[]>(KEYS.customItems, []);
+}
+
+export function saveCustomItems(items: PresetItem[]): void {
+  writeJson(KEYS.customItems, items);
+}
+
+export function loadLanguage(): LanguageCode {
+  try {
+    const raw = localStorage.getItem(KEYS.language);
+    if (raw === 'hi' || raw === 'bn' || raw === 'en') return raw;
+    return 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+export function saveLanguage(lang: LanguageCode): void {
+  try {
+    localStorage.setItem(KEYS.language, lang);
+  } catch {
+    // ignore
+  }
 }

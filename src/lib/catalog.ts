@@ -1,4 +1,4 @@
-import type { BarcodeMapping, Category, PresetItem } from './types';
+import type { BarcodeMapping, Category, PresetItem, ShopType } from './types';
 
 export const CATEGORIES: Category[] = [
   'Sweets/Chhena',
@@ -8,38 +8,48 @@ export const CATEGORIES: Category[] = [
   'Groceries/Dry',
 ];
 
+export const SHOP_TYPES: Array<{
+  type: ShopType;
+  defaultCategory: Category;
+}> = [
+  { type: 'Sweet Shop', defaultCategory: 'Sweets/Chhena' },
+  { type: 'Bakery', defaultCategory: 'Bakery' },
+  { type: 'Dairy & Fresh', defaultCategory: 'Dairy' },
+  { type: 'Cafe/Snacks', defaultCategory: 'Fried/Savory' },
+];
+
 export const PRESET_ITEMS: PresetItem[] = [
   // Sweets/Chhena
-  { name: 'Rasgulla', category: 'Sweets/Chhena', hours: 8 },
-  { name: 'Sandesh', category: 'Sweets/Chhena', hours: 10 },
-  { name: 'Gulab Jamun', category: 'Sweets/Chhena', hours: 12 },
-  { name: 'Kalakand', category: 'Sweets/Chhena', hours: 10 },
-  { name: 'Malai Chamcham', category: 'Sweets/Chhena', hours: 6 },
+  { name: 'Rasgulla', category: 'Sweets/Chhena', hours: 8, defaultPrice: 15 },
+  { name: 'Sandesh', category: 'Sweets/Chhena', hours: 10, defaultPrice: 20 },
+  { name: 'Gulab Jamun', category: 'Sweets/Chhena', hours: 12, defaultPrice: 15 },
+  { name: 'Kalakand', category: 'Sweets/Chhena', hours: 10, defaultPrice: 25 },
+  { name: 'Malai Chamcham', category: 'Sweets/Chhena', hours: 6, defaultPrice: 25 },
 
   // Bakery
-  { name: 'Fresh Cream Cake', category: 'Bakery', hours: 12 },
-  { name: 'Butter Croissant', category: 'Bakery', hours: 18 },
-  { name: 'Milk Bread', category: 'Bakery', hours: 48 },
-  { name: 'Veg Puff', category: 'Bakery', hours: 8 },
-  { name: 'Paneer Roll', category: 'Bakery', hours: 6 },
+  { name: 'Fresh Cream Cake', category: 'Bakery', hours: 12, defaultPrice: 450 },
+  { name: 'Butter Croissant', category: 'Bakery', hours: 18, defaultPrice: 60 },
+  { name: 'Milk Bread', category: 'Bakery', hours: 48, defaultPrice: 45 },
+  { name: 'Veg Puff', category: 'Bakery', hours: 8, defaultPrice: 25 },
+  { name: 'Paneer Roll', category: 'Bakery', hours: 6, defaultPrice: 55 },
 
   // Dairy
-  { name: 'Fresh Paneer', category: 'Dairy', hours: 24 },
-  { name: 'Curd / Dahi', category: 'Dairy', hours: 36 },
-  { name: 'Sweet Lassi', category: 'Dairy', hours: 12 },
-  { name: 'Khoya / Mawa', category: 'Dairy', hours: 24 },
+  { name: 'Fresh Paneer', category: 'Dairy', hours: 24, defaultPrice: 90 },
+  { name: 'Curd / Dahi', category: 'Dairy', hours: 36, defaultPrice: 50 },
+  { name: 'Sweet Lassi', category: 'Dairy', hours: 12, defaultPrice: 40 },
+  { name: 'Khoya / Mawa', category: 'Dairy', hours: 24, defaultPrice: 140 },
 
   // Fried/Savory
-  { name: 'Samosa', category: 'Fried/Savory', hours: 5 },
-  { name: 'Kachori', category: 'Fried/Savory', hours: 8 },
-  { name: 'Jalebi', category: 'Fried/Savory', hours: 6 },
-  { name: 'Dhokla', category: 'Fried/Savory', hours: 8 },
+  { name: 'Samosa', category: 'Fried/Savory', hours: 5, defaultPrice: 15 },
+  { name: 'Kachori', category: 'Fried/Savory', hours: 8, defaultPrice: 18 },
+  { name: 'Jalebi', category: 'Fried/Savory', hours: 6, defaultPrice: 25 },
+  { name: 'Dhokla', category: 'Fried/Savory', hours: 8, defaultPrice: 40 },
 
   // Groceries/Dry
-  { name: 'Sprouts Pack', category: 'Groceries/Dry', hours: 24 },
-  { name: 'Cut Fruit Box', category: 'Groceries/Dry', hours: 8 },
-  { name: 'Idli / Dosa Batter', category: 'Groceries/Dry', hours: 36 },
-  { name: 'Tofu Pack', category: 'Groceries/Dry', hours: 48 },
+  { name: 'Sprouts Pack', category: 'Groceries/Dry', hours: 24, defaultPrice: 35 },
+  { name: 'Cut Fruit Box', category: 'Groceries/Dry', hours: 8, defaultPrice: 60 },
+  { name: 'Idli / Dosa Batter', category: 'Groceries/Dry', hours: 36, defaultPrice: 70 },
+  { name: 'Tofu Pack', category: 'Groceries/Dry', hours: 48, defaultPrice: 80 },
 ];
 
 export const QUANTITY_CHIPS = [10, 20, 50, 100] as const;

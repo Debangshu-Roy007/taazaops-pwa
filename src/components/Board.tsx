@@ -1,5 +1,12 @@
-import { useState } from 'react';
-import { Clock, Megaphone, PackageCheck, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ClipboardCheck,
+  Clock,
+  Megaphone,
+  PackageCheck,
+  ShoppingBag,
+  Trash2,
+} from 'lucide-react';
 import {
   formatCountdown,
   getFreshnessTier,
@@ -7,12 +14,16 @@ import {
   remainingMs,
   sortBatchesByShortestRemaining,
 } from '../lib/freshness';
+import type { Translations } from '../lib/i18n';
 import type { Batch } from '../lib/types';
 
 interface BoardProps {
   batches: Batch[];
   now: number;
+  t: Translations;
   onDec: (batch: Batch, amount: number) => void;
+  onQuickFifoSell: (itemName: string, amount: number) => void;
+  onReconcile: (batch: Batch, physicalRemaining: number) => void;
   onSoldOut: (batch: Batch) => void;
   onPoster: (batch: Batch) => void;
   onRemove: (batch: Batch) => void;
@@ -21,12 +32,19 @@ interface BoardProps {
 export function Board({
   batches,
   now,
+  t,
   onDec,
+  onQuickFifoSell,
+  onReconcile,
   onSoldOut,
   onPoster,
   onRemove,
 }: BoardProps) {
   const [filter, setFilter] = useState<'all' | 'urgent'>('all');
+  const [fifoItem, setFifoItem] = useState<string>('');
+  const [reconcileId, setReconcileId] = useState<string | null>(null);
+  const [reconcileInput, setReconcileInput] = useState<string>('');
+  const [reconcileError, setReconcileError] = useState<string>('');
 
   const sorted = sortBatchesByShortestRemaining(batches);
   const urgentCount = sorted.filter((b) => pctElapsed(b, now) >= 75).length;
@@ -34,6 +52,50 @@ export function Board({
     filter === 'urgent'
       ? sorted.filter((b) => pctElapsed(b, now) >= 75)
       : sorted;
+
+  const activeItemsSummary = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const b of sorted) {
+      totals.set(b.name, (totals.get(b.name) || 0) + b.qty);
+    }
+    return Array.from(totals.entries()).map(([name, totalQty]) => ({
+      name,
+      totalQty,
+    }));
+  }, [sorted]);
+
+  useEffect(() => {
+    if (activeItemsSummary.length === 0) {
+      if (fifoItem !== '') setFifoItem('');
+      return;
+    }
+    if (!activeItemsSummary.some((i) => i.name === fifoItem)) {
+      setFifoItem(activeItemsSummary[0].name);
+    }
+  }, [activeItemsSummary, fifoItem]);
+
+  const openReconcile = (batch: Batch) => {
+    setReconcileId(batch.id);
+    setReconcileInput(String(batch.qty));
+    setReconcileError('');
+  };
+
+  const submitReconcile = (batch: Batch) => {
+    const parsed = Number(reconcileInput);
+    if (
+      reconcileInput.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      !Number.isInteger(parsed) ||
+      parsed < 0 ||
+      parsed > batch.qty
+    ) {
+      setReconcileError(`Enter a whole number from 0 to ${batch.qty}.`);
+      return;
+    }
+    setReconcileId(null);
+    setReconcileError('');
+    onReconcile(batch, parsed);
+  };
 
   return (
     <section
@@ -43,11 +105,11 @@ export function Board({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="board-heading" className="text-lg font-bold text-slate-900">
-            Live Freshness Board
+            {t.liveFreshnessBoard}
           </h2>
           <p className="text-xs text-slate-500">
-            Sorted by shortest remaining time · {sorted.length} active{' '}
-            {sorted.length === 1 ? 'batch' : 'batches'}
+            {t.sortedShortest} · {sorted.length}{' '}
+            {sorted.length === 1 ? t.activeBatchSingular : t.activeBatchPlural}
           </p>
         </div>
 
@@ -62,7 +124,7 @@ export function Board({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              All ({sorted.length})
+              {t.allFilter} ({sorted.length})
             </button>
             <button
               type="button"
@@ -73,24 +135,69 @@ export function Board({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Urgent 75%+ ({urgentCount})
+              {t.urgentFilter} ({urgentCount})
             </button>
           </div>
         )}
       </div>
 
+      {/* Auto-FIFO Quick Sell Bar */}
+      {activeItemsSummary.length > 0 && (
+        <div
+          aria-label="Auto-FIFO quick sell bar"
+          className="mt-4 rounded-xl border border-green-200 bg-green-50/70 p-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <ShoppingBag
+                className="h-4 w-4 text-green-700 shrink-0"
+                aria-hidden="true"
+              />
+              <label
+                htmlFor="fifo-item-select"
+                className="text-xs font-bold text-green-950 whitespace-nowrap shrink-0"
+              >
+                {t.sellItemFifo}
+              </label>
+              <select
+                id="fifo-item-select"
+                value={fifoItem}
+                onChange={(e) => setFifoItem(e.target.value)}
+                className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-green-300 bg-white px-3 text-sm font-semibold text-slate-900 focus:border-green-600 focus:outline-none"
+              >
+                {activeItemsSummary.map((item) => (
+                  <option key={item.name} value={item.name}>
+                    {item.name} ({item.totalQty} {t.ofLeft})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 sm:w-48 shrink-0">
+              {[1, 2, 5].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => fifoItem && onQuickFifoSell(fifoItem, amt)}
+                  aria-label={`Quick sell ${amt} ${fifoItem} FIFO`}
+                  className="min-h-[44px] rounded-xl bg-green-600 text-sm font-mono-num font-bold text-white hover:bg-green-700 active:scale-[0.98] transition"
+                >
+                  -{amt}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {visible.length === 0 ? (
         <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-8 text-center">
           <Clock className="mx-auto h-8 w-8 text-slate-400" aria-hidden="true" />
           <p className="mt-2 text-sm font-semibold text-slate-700">
-            {sorted.length === 0
-              ? 'No active batches on the counter yet'
-              : 'No batches at 75%+ threshold right now'}
+            {sorted.length === 0 ? t.noActiveBatches : t.noUrgentBatches}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {sorted.length === 0
-              ? 'Log a fresh batch or tap "1-Minute Fast Test Batch" below to watch live thresholds.'
-              : 'Switch back to All to inspect fresh batches.'}
+            {sorted.length === 0 ? t.noActiveBatchesSub : t.noUrgentBatchesSub}
           </p>
         </div>
       ) : (
@@ -100,6 +207,15 @@ export function Board({
             const tier = getFreshnessTier(pct);
             const rem = remainingMs(batch, now);
             const pctDisplay = Math.min(100, Math.round(pct));
+            const isReconciling = reconcileId === batch.id;
+            const parsedReconcile = Number(reconcileInput);
+            const previewSold =
+              reconcileInput.trim() !== '' &&
+              Number.isInteger(parsedReconcile) &&
+              parsedReconcile >= 0 &&
+              parsedReconcile <= batch.qty
+                ? batch.qty - parsedReconcile
+                : null;
 
             let cardFrame = 'border-slate-200 bg-white';
             let statusBanner = 'bg-green-700 text-white';
@@ -130,7 +246,7 @@ export function Board({
                 <div
                   className={`flex items-center justify-between gap-2 px-4 py-2 text-xs font-bold tracking-wide ${statusBanner}`}
                 >
-                  <span>{tier.label}</span>
+                  <span>{t.tierLabels[tier.key]}</span>
                   <span className="font-mono-num">{pctDisplay}% elapsed</span>
                 </div>
 
@@ -141,7 +257,11 @@ export function Board({
                         {batch.name}
                       </h3>
                       <p className="mt-0.5 text-xs text-slate-600">
-                        {batch.category} · Logged{' '}
+                        {t.categories[batch.category]}
+                        {typeof batch.unitPrice === 'number' && batch.unitPrice > 0
+                          ? ` · ₹${batch.unitPrice}/unit`
+                          : ''}{' '}
+                        ·{' '}
                         {new Date(batch.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit',
@@ -154,7 +274,7 @@ export function Board({
                         {batch.qty}
                       </div>
                       <div className="text-xs text-slate-500 mt-1">
-                        of {batch.initialQty} left
+                        of {batch.initialQty} {t.ofLeft}
                       </div>
                     </div>
                   </div>
@@ -210,9 +330,75 @@ export function Board({
                       className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-green-600 px-2 text-sm font-bold text-white hover:bg-green-700 active:scale-[0.98] transition whitespace-nowrap"
                     >
                       <PackageCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-                      Sold Out
+                      {t.soldOut}
                     </button>
                   </div>
+
+                  {/* End-of-Day Tray Reconcile */}
+                  {!isReconciling ? (
+                    <button
+                      type="button"
+                      onClick={() => openReconcile(batch)}
+                      aria-label={`Reconcile remaining tray count for ${batch.name}`}
+                      className="mt-2 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-bold text-slate-800 hover:bg-slate-100 transition"
+                    >
+                      <ClipboardCheck className="h-4 w-4 text-green-700" aria-hidden="true" />
+                      {t.reconcileRemaining}
+                    </button>
+                  ) : (
+                    <div className="mt-2.5 rounded-xl border border-slate-300 bg-slate-50 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`reconcile-input-${batch.id}`}
+                          className="text-xs font-bold text-slate-800"
+                        >
+                          {t.physicalLeftLabel} (max {batch.qty}):
+                        </label>
+                        {previewSold !== null && (
+                          <span className="text-xs font-semibold text-green-700 font-mono-num">
+                            +{previewSold} {t.units}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          id={`reconcile-input-${batch.id}`}
+                          type="number"
+                          min={0}
+                          max={batch.qty}
+                          step={1}
+                          value={reconcileInput}
+                          onChange={(e) => {
+                            setReconcileInput(e.target.value);
+                            setReconcileError('');
+                          }}
+                          className="w-28 min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-base font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => submitReconcile(batch)}
+                          className="min-h-[44px] flex-1 rounded-xl bg-green-600 px-3 text-xs font-bold text-white hover:bg-green-700 whitespace-nowrap"
+                        >
+                          {t.saveTrayCount}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReconcileId(null);
+                            setReconcileError('');
+                          }}
+                          className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {t.cancel}
+                        </button>
+                      </div>
+                      {reconcileError && (
+                        <p role="alert" className="text-xs font-medium text-red-600">
+                          {reconcileError}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {tier.key === 'flash' && (
                     <button
@@ -221,7 +407,7 @@ export function Board({
                       className="mt-2.5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-700 active:scale-[0.99] transition shadow-xs"
                     >
                       <Megaphone className="h-4 w-4" aria-hidden="true" />
-                      Generate Clearance Poster
+                      {t.generatePoster}
                     </button>
                   )}
 
@@ -232,7 +418,7 @@ export function Board({
                       className="mt-2.5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-900 px-4 text-sm font-bold text-white hover:bg-red-950 active:scale-[0.99] transition"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      Log Waste &amp; Remove ({batch.qty} units)
+                      {t.logWasteRemove} ({batch.qty} {t.units})
                     </button>
                   )}
                 </div>
