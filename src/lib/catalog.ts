@@ -33,11 +33,14 @@ export const PRESET_ITEMS: PresetItem[] = [
   { name: 'Veg Puff', category: 'Bakery', hours: 8, defaultPrice: 25 },
   { name: 'Paneer Roll', category: 'Bakery', hours: 6, defaultPrice: 55 },
 
-  // Dairy
-  { name: 'Fresh Paneer', category: 'Dairy', hours: 24, defaultPrice: 90 },
+  // Dairy & Raw Materials
+  { name: 'Fresh Chhena', category: 'Dairy', hours: 12, defaultPrice: 240 },
+  { name: 'Khoya/Mawa', category: 'Dairy', hours: 24, defaultPrice: 140 },
+  { name: 'Full Cream Milk', category: 'Dairy', hours: 24, defaultPrice: 68 },
+  { name: 'Fresh Cream', category: 'Dairy', hours: 24, defaultPrice: 220 },
+  { name: 'Paneer', category: 'Dairy', hours: 24, defaultPrice: 90 },
   { name: 'Curd / Dahi', category: 'Dairy', hours: 36, defaultPrice: 50 },
   { name: 'Sweet Lassi', category: 'Dairy', hours: 12, defaultPrice: 40 },
-  { name: 'Khoya / Mawa', category: 'Dairy', hours: 24, defaultPrice: 140 },
 
   // Fried/Savory
   { name: 'Samosa', category: 'Fried/Savory', hours: 5, defaultPrice: 15 },

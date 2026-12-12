@@ -83,6 +83,25 @@ export interface Translations {
   setupSkip: string;
   setupStart: string;
   shopSetupTrigger: string;
+  aiSnapEstimate: string;
+  analyzingPhoto: string;
+  expiryDateTimeOptional: string;
+  printTag: string;
+  printSticker: string;
+  taazaAiTitle: string;
+  speakReply: string;
+  askPlaceholder: string;
+  send: string;
+  listening: string;
+  settings: string;
+  quickLogTab: string;
+  liveBoardTab: string;
+  forecastTab: string;
+  allInOneScroll: string;
+  shopProfileSection: string;
+  backupRestoreSection: string;
+  alertsSection: string;
+  dangerZoneSection: string;
   categories: Record<Category, string>;
   shopTypes: Record<ShopType, string>;
   tierLabels: Record<FreshnessTierKey, string>;
@@ -173,6 +192,25 @@ const EN: Translations = {
   setupSkip: 'Skip for now',
   setupStart: 'Start Tracking',
   shopSetupTrigger: 'Shop Setup',
+  aiSnapEstimate: 'AI Snap & Estimate',
+  analyzingPhoto: 'Analyzing...',
+  expiryDateTimeOptional: 'Or pick Expiry Date & Time',
+  printTag: 'Print Tag',
+  printSticker: 'Print Sticker',
+  taazaAiTitle: 'TaazaAI Assistant',
+  speakReply: 'Speak Reply',
+  askPlaceholder: 'Ask or say: Log 25 Rasgulla for 8h...',
+  send: 'Send',
+  listening: 'Listening...',
+  settings: 'Settings',
+  quickLogTab: 'Quick Log',
+  liveBoardTab: 'Live Board',
+  forecastTab: 'Forecast & Test',
+  allInOneScroll: 'All-in-One Scroll',
+  shopProfileSection: 'Shop Identity',
+  backupRestoreSection: 'Backup & Device Sync',
+  alertsSection: 'Alerts & Notifications',
+  dangerZoneSection: 'Reset Shop Data',
   categories: {
     'Sweets/Chhena': 'Sweets/Chhena',
     Bakery: 'Bakery',
@@ -279,6 +317,25 @@ const HI: Translations = {
   setupSkip: 'अभी छोड़ें',
   setupStart: 'शुरू करें',
   shopSetupTrigger: 'दुकान सेटअप',
+  aiSnapEstimate: 'AI फोटो से अनुमान',
+  analyzingPhoto: 'जाँच हो रही है...',
+  expiryDateTimeOptional: 'या समाप्ति तारीख व समय चुनें',
+  printTag: 'टैग प्रिंट',
+  printSticker: 'स्टिकर प्रिंट करें',
+  taazaAiTitle: 'TaazaAI सहायक',
+  speakReply: 'उत्तर बोलें',
+  askPlaceholder: 'पूछें या बोलें: 25 रसगुल्ला 8 घंटे जोड़ें...',
+  send: 'भेजें',
+  listening: 'सुन रहे हैं...',
+  settings: 'सेटिंग्स',
+  quickLogTab: 'तेज़ लॉग',
+  liveBoardTab: 'लाइव बोर्ड',
+  forecastTab: 'अनुमान व टेस्ट',
+  allInOneScroll: 'सभी एक साथ',
+  shopProfileSection: 'दुकान की पहचान',
+  backupRestoreSection: 'बैकअप व डेटा',
+  alertsSection: 'अलर्ट व सूचनाएँ',
+  dangerZoneSection: 'डेटा रीसेट',
   categories: {
     'Sweets/Chhena': 'मिठाई / छेना',
     Bakery: 'बेकरी',
@@ -385,6 +442,25 @@ const BN: Translations = {
   setupSkip: 'এখনই এড়িয়ে যান',
   setupStart: 'শুরু করুন',
   shopSetupTrigger: 'দোকান সেটআপ',
+  aiSnapEstimate: 'AI ছবি থেকে অনুমান',
+  analyzingPhoto: 'বিশ্লেষণ হচ্ছে...',
+  expiryDateTimeOptional: 'অথবা মেয়াদোত্তীর্ণ তারিখ ও সময়',
+  printTag: 'ট্যাগ প্রিন্ট',
+  printSticker: 'স্টিকার প্রিন্ট করুন',
+  taazaAiTitle: 'TaazaAI সহায়ক',
+  speakReply: 'উত্তর বলুন',
+  askPlaceholder: 'জিজ্ঞেস করুন বা বলুন: ২৫ রসগোল্লা ৮ ঘণ্টা...',
+  send: 'পাঠান',
+  listening: 'শুনছি...',
+  settings: 'সেটিংস',
+  quickLogTab: 'দ্রুত লগ',
+  liveBoardTab: 'লাইভ বোর্ড',
+  forecastTab: 'পূর্বাভাস ও টেস্ট',
+  allInOneScroll: 'সব একসাথে',
+  shopProfileSection: 'দোকানের তথ্য',
+  backupRestoreSection: 'ব্যাকআপ ও ডেটা',
+  alertsSection: 'অ্যালার্ট ও নোটিফিকেশন',
+  dangerZoneSection: 'ডেটা রিসেট',
   categories: {
     'Sweets/Chhena': 'মিষ্টি / ছানা',
     Bakery: 'বেকারি',

@@ -18,6 +18,8 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.location.origin)) return;
+  const reqUrl = new URL(e.request.url);
+  if (reqUrl.pathname.startsWith('/api/')) return;
   e.respondWith(
     fetch(e.request)
       .then((r) => {

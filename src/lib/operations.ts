@@ -287,3 +287,36 @@ export function formatRupees(amount: number): string {
 export function canConfirmReset(input: string): boolean {
   return input.trim().toUpperCase() === 'RESET';
 }
+
+export function hoursUntilExpiry(
+  expiryDateTimeLocal: string,
+  nowMs: number = Date.now()
+): number {
+  const trimmed = expiryDateTimeLocal.trim();
+  if (!trimmed) {
+    throw new Error('Pick a valid expiry date and time.');
+  }
+  const targetMs = new Date(trimmed).getTime();
+  if (!Number.isFinite(targetMs)) {
+    throw new Error('Pick a valid expiry date and time.');
+  }
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    throw new Error('Expiry date and time must be in the future.');
+  }
+  const hours = Math.round((diffMs / 3_600_000) * 100) / 100;
+  return Math.max(0.01, hours);
+}
+
+export function buildBatchLabelPayload(batch: Batch, shopName: string): string {
+  return JSON.stringify({
+    app: 'TaazaOps',
+    id: batch.id,
+    shop: shopName,
+    item: batch.name,
+    cat: batch.category,
+    qty: batch.qty,
+    loggedAt: new Date(batch.createdAt).toISOString(),
+    expiresAt: new Date(batch.expiresAt).toISOString(),
+  });
+}

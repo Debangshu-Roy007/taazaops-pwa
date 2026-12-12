@@ -1,5 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Barcode, BookmarkPlus, Plus, RotateCcw, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  Barcode,
+  BookmarkPlus,
+  Camera,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Sparkles,
+} from 'lucide-react';
+import { compressImageToBase64, requestAiSnap } from '../lib/aiClient';
 import {
   CATEGORIES,
   PRESET_ITEMS,
@@ -7,13 +16,20 @@ import {
   QUICK_HOURS,
 } from '../lib/catalog';
 import type { Translations } from '../lib/i18n';
-import type { BarcodeMapping, Category, PresetItem } from '../lib/types';
+import { hoursUntilExpiry } from '../lib/operations';
+import type {
+  BarcodeMapping,
+  Category,
+  LanguageCode,
+  PresetItem,
+} from '../lib/types';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface BatchLoggerProps {
   customBarcodes: BarcodeMapping[];
   customItems: PresetItem[];
   defaultCategory?: Category;
+  lang: LanguageCode;
   t: Translations;
   onSaveBarcode: (mapping: BarcodeMapping) => void;
   onSaveCustomItem: (item: PresetItem) => void;
@@ -30,6 +46,7 @@ export function BatchLogger({
   customBarcodes,
   customItems,
   defaultCategory = 'Sweets/Chhena',
+  lang,
   t,
   onSaveBarcode,
   onSaveCustomItem,
@@ -45,6 +62,7 @@ export function BatchLogger({
     const first = PRESET_ITEMS.find((i) => i.category === defaultCategory);
     return String(first?.hours ?? 8);
   });
+  const [expiryDateTime, setExpiryDateTime] = useState<string>('');
   const [unitPrice, setUnitPrice] = useState<string>(() => {
     const first = PRESET_ITEMS.find((i) => i.category === defaultCategory);
     return first?.defaultPrice ? String(first.defaultPrice) : '';
@@ -53,6 +71,10 @@ export function BatchLogger({
   const [error, setError] = useState<string>('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<string>('');
+  const [snapTip, setSnapTip] = useState<string>('');
+  const [snapLoading, setSnapLoading] = useState(false);
+
+  const snapInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setCategory(defaultCategory);
@@ -63,6 +85,8 @@ export function BatchLogger({
       setIsCustomMode(false);
       setName(first.name);
       setHours(String(first.hours));
+      setExpiryDateTime('');
+      setSnapTip('');
       setUnitPrice(first.defaultPrice ? String(first.defaultPrice) : '');
     }
   }, [defaultCategory]);
@@ -81,6 +105,7 @@ export function BatchLogger({
   const selectCategory = (cat: Category) => {
     setCategory(cat);
     setScanNotice('');
+    setSnapTip('');
     if (!isCustomMode) {
       const first =
         PRESET_ITEMS.find((i) => i.category === cat) ??
@@ -88,6 +113,7 @@ export function BatchLogger({
       if (first) {
         setName(first.name);
         setHours(String(first.hours));
+        setExpiryDateTime('');
         setUnitPrice(first.defaultPrice ? String(first.defaultPrice) : '');
       }
     }
@@ -97,9 +123,11 @@ export function BatchLogger({
     setIsCustomMode(false);
     setName(preset.name);
     setHours(String(preset.hours));
+    setExpiryDateTime('');
     setUnitPrice(preset.defaultPrice ? String(preset.defaultPrice) : '');
     setError('');
     setScanNotice('');
+    setSnapTip('');
   };
 
   const handleBarcodeDetected = (res: { name: string; category: Category }) => {
@@ -109,9 +137,73 @@ export function BatchLogger({
     setIsCustomMode(true);
     setScannerOpen(false);
     setError('');
+    setSnapTip('');
     setScanNotice(
       `Barcode autofilled "${res.name}" (${res.category}). Confirm shelf-life hours & quantity.`
     );
+  };
+
+  const handleSnapFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setError('');
+    setScanNotice('');
+    setSnapTip('');
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setError(
+        'You are offline. Connect to the internet to use AI Snap & Estimate — manual batch logging still works offline.'
+      );
+      return;
+    }
+
+    setSnapLoading(true);
+    try {
+      const { imageBase64, mimeType } = await compressImageToBase64(file);
+      const aiRes = await requestAiSnap({
+        imageBase64,
+        mimeType,
+        language: lang,
+      });
+      setCategory(aiRes.category);
+      setName(aiRes.itemName);
+      setHours(String(aiRes.estimatedShelfLifeHours));
+      setExpiryDateTime('');
+      setIsCustomMode(true);
+      setSnapTip(aiRes.storageTip);
+      setScanNotice(
+        `AI detected "${aiRes.itemName}" (${aiRes.category}) — ${aiRes.estimatedShelfLifeHours}h shelf life. Tap Log Fresh Batch to add.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not analyze food photo. You can still log the batch manually.'
+      );
+    } finally {
+      setSnapLoading(false);
+    }
+  };
+
+  const handleExpiryDateTimeChange = (val: string) => {
+    setExpiryDateTime(val);
+    if (!val.trim()) {
+      setError('');
+      return;
+    }
+    try {
+      const calcHours = hoursUntilExpiry(val);
+      setHours(String(calcHours));
+      setError('');
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Pick an expiry date and time in the future.'
+      );
+    }
   };
 
   const parseOptionalPrice = (): number | undefined => {
@@ -178,6 +270,8 @@ export function BatchLogger({
 
     setError('');
     setScanNotice('');
+    setSnapTip('');
+    setExpiryDateTime('');
     onAdd({
       name: trimmedName,
       category,
@@ -193,27 +287,51 @@ export function BatchLogger({
   return (
     <section
       aria-labelledby="logger-heading"
-      className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs"
+      className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_8px_24px_-14px_rgba(15,23,42,0.08)]"
     >
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="logger-heading" className="text-lg font-bold text-slate-900">
+          <h2 id="logger-heading" className="text-lg font-bold tracking-tight text-slate-900">
             {t.quickBatchLogger}
           </h2>
-          <p className="text-xs text-slate-500">{t.quickBatchSubtitle}</p>
+          <p className="mt-0.5 text-xs text-slate-500">{t.quickBatchSubtitle}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setScannerOpen(true)}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-green-600 bg-green-50 px-3.5 py-2 text-sm font-semibold text-green-800 hover:bg-green-100 transition whitespace-nowrap shrink-0"
-        >
-          <Barcode className="h-4 w-4" aria-hidden="true" />
-          {t.scanBarcode}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setScannerOpen(true)}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs sm:text-sm font-semibold text-emerald-800 hover:bg-emerald-100/80 active:scale-[0.98] transition whitespace-nowrap"
+          >
+            <Barcode className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {t.scanBarcode}
+          </button>
+          <button
+            type="button"
+            disabled={snapLoading}
+            onClick={() => snapInputRef.current?.click()}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:from-emerald-700 hover:to-green-700 disabled:opacity-70 active:scale-[0.98] transition whitespace-nowrap shadow-sm shadow-emerald-600/20"
+          >
+            {snapLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+            ) : (
+              <Camera className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            {snapLoading ? t.analyzingPhoto : t.aiSnapEstimate}
+          </button>
+          <input
+            ref={snapInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            aria-label="Snap or upload food photo for AI estimation"
+            onChange={handleSnapFile}
+            className="hidden"
+          />
+        </div>
       </div>
 
       {/* Category Tabs */}
-      <div className="mt-4">
+      <div className="mt-5">
         <span className="block text-xs font-semibold text-slate-600 mb-2">
           {t.stepCategory}
         </span>
@@ -226,10 +344,10 @@ export function BatchLogger({
                 type="button"
                 onClick={() => selectCategory(cat)}
                 aria-pressed={active}
-                className={`min-h-[44px] rounded-xl px-3.5 py-2 text-sm font-semibold transition whitespace-nowrap shrink-0 ${
+                className={`min-h-[44px] rounded-xl px-3.5 py-2 text-sm font-semibold transition active:scale-[0.98] whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-green-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
+                    : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200/80'
                 }`}
               >
                 {t.categories[cat]}
@@ -240,7 +358,7 @@ export function BatchLogger({
       </div>
 
       {/* Preset Items + Custom Item Switch */}
-      <div className="mt-4">
+      <div className="mt-5">
         <div className="flex items-center justify-between gap-2 mb-2">
           <span className="text-xs font-semibold text-slate-600">
             {t.stepPresetItems} ({t.categories[category]})
@@ -253,11 +371,12 @@ export function BatchLogger({
                 setName('');
                 setUnitPrice('');
                 setScanNotice('');
+                setSnapTip('');
               }
             }}
-            className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-semibold transition whitespace-nowrap ${
+            className={`min-h-[36px] inline-flex items-center gap-1 rounded-xl px-3 text-xs font-semibold transition whitespace-nowrap ${
               isCustomMode
-                ? 'border border-green-600 bg-green-50 text-green-800'
+                ? 'border border-emerald-600 bg-emerald-50 text-emerald-800 shadow-2xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
@@ -266,7 +385,7 @@ export function BatchLogger({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           {categoryPresets.map((item) => {
             const selected = !isCustomMode && name === item.name;
             return (
@@ -275,10 +394,10 @@ export function BatchLogger({
                 type="button"
                 onClick={() => selectPreset(item)}
                 aria-pressed={selected}
-                className={`min-h-[52px] flex flex-col items-start justify-center rounded-xl border px-3.5 py-2 text-left transition ${
+                className={`min-h-[54px] flex flex-col items-start justify-center rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
                   selected
-                    ? 'border-green-600 bg-green-50 text-green-950'
-                    : 'border-slate-200 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-slate-100'
+                    ? 'border-emerald-600 bg-emerald-50/80 text-emerald-950 ring-1 ring-emerald-500/25 shadow-2xs'
+                    : 'border-slate-200/90 bg-slate-50/60 text-slate-800 hover:border-slate-300 hover:bg-slate-100/80'
                 }`}
               >
                 <span className="text-sm font-bold leading-tight">{item.name}</span>
@@ -293,18 +412,22 @@ export function BatchLogger({
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
-        {scanNotice && (
+        {(scanNotice || snapTip) && (
           <div
             role="status"
-            className="rounded-xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs font-medium text-green-900"
+            data-testid="ai-snap-notice"
+            className="rounded-xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs font-medium text-green-900 space-y-1"
           >
-            {scanNotice}
+            {scanNotice && <p>{scanNotice}</p>}
+            {snapTip && (
+              <p className="font-semibold text-green-800">Tip: {snapTip}</p>
+            )}
           </div>
         )}
 
-        {/* Item Name + Shelf Life + Optional Rupee Price */}
+        {/* Row 1: Item Name + Optional Rupee Price */}
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div className="sm:col-span-5">
+          <div className="sm:col-span-7">
             <label htmlFor="batch-item-name" className="block text-xs font-semibold text-slate-600">
               {t.itemNameLabel}
             </label>
@@ -322,25 +445,7 @@ export function BatchLogger({
             />
           </div>
 
-          <div className="sm:col-span-3">
-            <label htmlFor="batch-shelf-hours" className="block text-xs font-semibold text-slate-600">
-              {t.shelfLifeHours}
-            </label>
-            <input
-              id="batch-shelf-hours"
-              type="number"
-              min="0.001"
-              step="any"
-              value={hours}
-              onChange={(e) => {
-                setHours(e.target.value);
-                setError('');
-              }}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
-            />
-          </div>
-
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-5">
             <label htmlFor="batch-unit-price" className="block text-xs font-semibold text-slate-600">
               {t.unitPriceOptional}
             </label>
@@ -356,6 +461,44 @@ export function BatchLogger({
               }}
               placeholder={t.unitPricePlaceholder}
               className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Row 2: Shelf Life (hours) + Optional Expiry Date & Time Picker */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          <div className="sm:col-span-5">
+            <label htmlFor="batch-shelf-hours" className="block text-xs font-semibold text-slate-600">
+              {t.shelfLifeHours}
+            </label>
+            <input
+              id="batch-shelf-hours"
+              type="number"
+              min="0.001"
+              step="any"
+              value={hours}
+              onChange={(e) => {
+                setHours(e.target.value);
+                setExpiryDateTime('');
+                setError('');
+              }}
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="sm:col-span-7">
+            <label
+              htmlFor="batch-expiry-datetime"
+              className="block text-xs font-semibold text-slate-600"
+            >
+              {t.expiryDateTimeOptional}
+            </label>
+            <input
+              id="batch-expiry-datetime"
+              type="datetime-local"
+              value={expiryDateTime}
+              onChange={(e) => handleExpiryDateTimeChange(e.target.value)}
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-medium text-slate-900 focus:border-green-600 focus:outline-none"
             />
           </div>
         </div>
@@ -378,7 +521,10 @@ export function BatchLogger({
             <button
               key={h}
               type="button"
-              onClick={() => setHours(String(h))}
+              onClick={() => {
+                setHours(String(h));
+                setExpiryDateTime('');
+              }}
               className={`min-h-[38px] rounded-lg px-3 text-xs font-mono-num font-semibold transition ${
                 Number(hours) === h
                   ? 'bg-slate-900 text-white'
@@ -415,7 +561,7 @@ export function BatchLogger({
                   setQty((prev) => Math.max(0, prev) + chip);
                   setError('');
                 }}
-                className="min-h-[48px] rounded-xl border border-green-200 bg-green-50 text-base font-mono-num font-bold text-green-800 hover:bg-green-100 active:scale-[0.98] transition"
+                className="min-h-[48px] rounded-xl border border-emerald-200/90 bg-emerald-50/80 text-base font-mono-num font-bold text-emerald-800 hover:bg-emerald-100/90 hover:border-emerald-300 active:scale-[0.97] transition shadow-2xs"
               >
                 +{chip}
               </button>
@@ -433,7 +579,7 @@ export function BatchLogger({
                 setQty(Math.max(0, Number(e.target.value) || 0));
                 setError('');
               }}
-              className="w-32 min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-base font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+              className="w-32 min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-base font-mono-num font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
             />
             <span className="text-sm text-slate-500">{t.unitsInBatch}</span>
           </div>
@@ -447,7 +593,7 @@ export function BatchLogger({
 
         <button
           type="submit"
-          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 text-base font-bold text-white shadow-sm hover:bg-green-700 active:scale-[0.99] transition"
+          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-5 py-3 text-base font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-green-700 active:scale-[0.99] transition"
         >
           <Plus className="h-5 w-5" aria-hidden="true" />
           {t.logFreshBatch} ({qty} {t.units})

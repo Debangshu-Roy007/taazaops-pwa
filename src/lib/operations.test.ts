@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   applyFifoSale,
   applyForecastMultiplier,
+  buildBatchLabelPayload,
   canConfirmReset,
   computeFinancialSummary,
   formatRupees,
+  hoursUntilExpiry,
   parseBackupJson,
   reconcileBatchRemaining,
   serializeBackup,
@@ -130,6 +132,27 @@ test('canConfirmReset requires typing RESET and i18n dictionaries stay populated
     assert.ok(dict.undo.length > 0);
     assert.ok(dict.moneySavedClearance.length > 0);
     assert.ok(dict.wasteLoss.length > 0);
+    assert.ok(dict.aiSnapEstimate.length > 0);
+    assert.ok(dict.printTag.length > 0);
+    assert.ok(dict.settings.length > 0);
+    assert.ok(dict.quickLogTab.length > 0);
+    assert.ok(dict.liveBoardTab.length > 0);
+    assert.ok(dict.forecastTab.length > 0);
+    assert.ok(dict.allInOneScroll.length > 0);
   }
+});
+
+test('hoursUntilExpiry calculates positive rounded hours and rejects past dates', () => {
+  const now = new Date('2026-12-12T10:00:00').getTime();
+  assert.equal(hoursUntilExpiry('2026-12-12T16:30', now), 6.5);
+  assert.equal(hoursUntilExpiry('2026-12-13T10:00', now), 24);
+  assert.throws(() => hoursUntilExpiry('2026-12-12T09:00', now));
+  assert.throws(() => hoursUntilExpiry('', now));
+
+  const batch = makeBatch({ id: 'qr-test-1', name: 'Fresh Chhena', qty: 10 });
+  const qrPayload = JSON.parse(buildBatchLabelPayload(batch, 'Shanti Bakery'));
+  assert.equal(qrPayload.id, 'qr-test-1');
+  assert.equal(qrPayload.item, 'Fresh Chhena');
+  assert.equal(qrPayload.shop, 'Shanti Bakery');
 });
 

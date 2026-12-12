@@ -1,6 +1,6 @@
 {
   "name": "TaazaOps",
   "description": "Tracking, Analytics and Automated Zero-Waste Alert Operations for perishable food shops.",
-  "requestFramePermissions": ["camera"],
+  "requestFramePermissions": ["camera", "microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

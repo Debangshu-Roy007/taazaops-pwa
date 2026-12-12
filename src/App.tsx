@@ -1,31 +1,37 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Bell,
-  BellRing,
-  Download,
+  Activity,
+  BarChart3,
+  CheckCircle2,
   IndianRupee,
-  RotateCcw,
-  Settings2,
+  LayoutGrid,
+  PlusCircle,
+  Settings,
   Store,
-  Upload,
+  Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import { BatchLogger } from './components/BatchLogger';
 import { Board } from './components/Board';
+import { BottomNavBar, type WorkspaceTab } from './components/BottomNavBar';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PosterModal } from './components/PosterModal';
 import { Predictor } from './components/Predictor';
-import { PWAInstallButton } from './components/PWAInstallButton';
+import { PrintLabelModal } from './components/PrintLabelModal';
+import { SettingsDrawer } from './components/SettingsDrawer';
 import { ShopSetupModal } from './components/ShopSetupModal';
+import { TaazaAiAssistant } from './components/TaazaAiAssistant';
 import { UndoToast } from './components/UndoToast';
+import type { TaazaAiContext } from './lib/aiClient';
 import { SHOP_TYPES } from './lib/catalog';
 import {
   isFirebaseConfigured,
   syncAllBatchesToCloud,
   syncBatchToCloud,
 } from './lib/firebaseSync';
-import { pctElapsed } from './lib/freshness';
-import { toDateKey } from './lib/forecast';
+import { getFreshnessTier, pctElapsed, remainingMs } from './lib/freshness';
+import { predictDemand, toDateKey } from './lib/forecast';
 import { getTranslations, LANGUAGE_OPTIONS } from './lib/i18n';
 import {
   enableAlerts,
@@ -95,6 +101,9 @@ export default function App() {
   const [lang, setLang] = useState<LanguageCode>(store.loadLanguage);
   const [now, setNow] = useState<number>(Date.now);
   const [posterFor, setPosterFor] = useState<Batch | null>(null);
+  const [printTagFor, setPrintTagFor] = useState<Batch | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('all');
   const [statusBanner, setStatusBanner] = useState<string>('');
   const [inAppAlerts, setInAppAlerts] = useState<InAppAlert[]>([]);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
@@ -572,24 +581,102 @@ export default function App() {
   const activeCount = batches.filter((b) => b.qty > 0).length;
   const financial = computeFinancialSummary(sales, waste);
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20">
-      {/* Compact Responsive Header with Language Toggle & Backup */}
-      <header className="sm:sticky sm:top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex flex-wrap max-w-6xl items-center justify-between gap-2 px-4 sm:px-6 py-2.5 sm:min-h-14">
-          <a
-            href="/"
-            className="flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-green-700 whitespace-nowrap shrink-0"
-          >
-            <img src="/icon-192.png" alt="" className="h-7 w-7 rounded-lg" />
-            <span className="font-display">TaazaOps</span>
-          </a>
+  const todayDate = new Date(now);
+  const tomorrowDate = new Date(now);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const todayForecast = predictDemand(sales, toDateKey(todayDate)).map((r) => ({
+    item: r.item,
+    category: r.category,
+    recommendedQty: r.recommendedQty,
+  }));
+  const tomorrowForecast = predictDemand(sales, toDateKey(tomorrowDate)).map((r) => ({
+    item: r.item,
+    category: r.category,
+    recommendedQty: r.recommendedQty,
+  }));
 
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 max-w-full">
+  const taazaContext: TaazaAiContext = {
+    shopName: shopProfile.shopName,
+    shopType: shopProfile.shopType,
+    financialSummary: {
+      unitsSold: soldTotal,
+      loggedWaste: wasteTotal,
+      activeBatchesCount: activeCount,
+      clearanceSavedRupees: financial.clearanceSavedRupees,
+      wasteLossRupees: financial.wasteLossRupees,
+    },
+    activeBatches: batches
+      .filter((b) => b.qty > 0)
+      .sort((a, b) => a.expiresAt - b.expiresAt)
+      .slice(0, 20)
+      .map((b) => {
+        const pct = pctElapsed(b, now);
+        const tier = getFreshnessTier(pct);
+        return {
+          name: b.name,
+          category: b.category,
+          qty: b.qty,
+          remainingMinutes: Math.round(remainingMs(b, now) / 60_000),
+          pctElapsed: Math.round(pct),
+          tier: tier.badgeText,
+          unitPrice: b.unitPrice,
+        };
+      }),
+    todayForecast,
+    tomorrowForecast,
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-28 md:pb-20">
+      {/* Hidden Backup Import File Input (triggered from Settings Drawer) */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        aria-label="Import TaazaOps JSON backup file"
+        onChange={handleImportJsonFile}
+        className="hidden"
+      />
+
+      {/* Sleek Sticky Glassmorphic Header */}
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <a
+              href="/"
+              className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+            >
+              <img src="/icon-192.png" alt="" className="h-7 w-7 rounded-lg shadow-2xs" />
+              <span className="font-display">TaazaOps</span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => setSetupOpen(true)}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-100/80 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200/70 transition max-w-[240px] truncate"
+            >
+              <Store className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span className="truncate">{shopProfile.shopName}</span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span className="text-slate-500 truncate">{t.shopTypes[shopProfile.shopType]}</span>
+            </button>
+
+            <span
+              data-testid="header-active-badge"
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-200/90 bg-emerald-50 px-2.5 py-0.5 text-xs font-mono-num font-bold text-emerald-800 whitespace-nowrap shrink-0"
+            >
+              <span>{activeCount}</span>
+              <span className="hidden md:inline font-sans font-semibold">
+                {activeCount === 1 ? t.activeBatchSingular : t.activeBatchPlural}
+              </span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
             <div
               role="group"
               aria-label="Language switcher"
-              className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5"
+              className="inline-flex items-center rounded-xl border border-slate-200/90 bg-slate-100/90 p-0.5"
             >
               {LANGUAGE_OPTIONS.map((opt) => {
                 const active = lang === opt.code;
@@ -600,9 +687,9 @@ export default function App() {
                     aria-label={opt.ariaLabel}
                     aria-pressed={active}
                     onClick={() => setLang(opt.code)}
-                    className={`min-h-[36px] rounded-lg px-2.5 text-xs font-bold transition whitespace-nowrap ${
+                    className={`min-h-[34px] rounded-lg px-2 sm:px-2.5 text-xs font-bold transition whitespace-nowrap ${
                       active
-                        ? 'bg-white text-green-800 shadow-xs'
+                        ? 'bg-white text-emerald-800 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -614,115 +701,52 @@ export default function App() {
 
             <button
               type="button"
-              onClick={handleExportJson}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition whitespace-nowrap"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={t.settings}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-slate-800 shadow-2xs hover:bg-slate-100 active:scale-[0.98] transition whitespace-nowrap shrink-0"
             >
-              <Download className="h-3.5 w-3.5 text-green-700" aria-hidden="true" />
-              {t.exportJson}
-            </button>
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition whitespace-nowrap"
-            >
-              <Upload className="h-3.5 w-3.5 text-green-700" aria-hidden="true" />
-              {t.importJson}
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".json,application/json"
-              aria-label="Import TaazaOps JSON backup file"
-              onChange={handleImportJsonFile}
-              className="hidden"
-            />
-            <PWAInstallButton />
-            <button
-              type="button"
-              onClick={handleEnableAlerts}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-green-600 px-3 sm:px-3.5 py-1.5 text-xs sm:text-sm font-bold text-white hover:bg-green-700 transition whitespace-nowrap"
-            >
-              <Bell className="h-4 w-4" aria-hidden="true" />
-              {t.enableAlerts}
+              <Settings className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t.settings}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 pt-5 space-y-5">
-        {/* Shop Controls + Alert Actions Bar */}
-        <section
-          aria-label="Shop settings and alert controls"
-          className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
-        >
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 flex-1 min-w-0">
-              <Store className="h-5 w-5 text-green-600 shrink-0" aria-hidden="true" />
-              <div className="flex-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label
-                    htmlFor="shop-name-input"
-                    className="block text-[11px] font-semibold text-slate-500"
-                  >
-                    {t.shopNameLabel}
-                  </label>
-                  <span className="text-[11px] font-semibold text-green-700">
-                    · {t.shopTypes[shopProfile.shopType]}
-                  </span>
-                </div>
-                <input
-                  id="shop-name-input"
-                  type="text"
-                  value={shopProfile.shopName}
-                  onChange={(e) => handleShopNameChange(e.target.value)}
-                  className="mt-0.5 w-full max-w-sm min-h-[40px] rounded-lg border border-slate-300 bg-slate-50 px-3 text-sm font-bold text-slate-900 focus:border-green-600 focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
+      <main className="no-print mx-auto max-w-6xl px-4 sm:px-6 pt-4 sm:pt-6 space-y-5">
+        {/* Compact Shop Context Pill on Mobile */}
+        <div className="flex sm:hidden items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setSetupOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs max-w-full truncate"
+          >
+            <Store className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+            <span className="truncate">{shopProfile.shopName}</span>
+            <span className="text-slate-400" aria-hidden="true">·</span>
+            <span className="text-emerald-700 shrink-0">{t.shopTypes[shopProfile.shopType]}</span>
+          </button>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSetupOpen(true)}
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition whitespace-nowrap shrink-0"
-              >
-                <Settings2 className="h-4 w-4 text-green-700" aria-hidden="true" />
-                {t.shopSetupTrigger}
-              </button>
-              <button
-                type="button"
-                onClick={handleSendTestAlert}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 active:scale-[0.99] transition whitespace-nowrap shrink-0"
-              >
-                <BellRing className="h-4 w-4" aria-hidden="true" />
-                {t.sendTestAlert}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setResetConfirmText('');
-                  setResetConfirmOpen(true);
-                }}
-                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-100 transition whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                {t.reset}
-              </button>
+        {/* Transient Action Feedback Banner */}
+        {statusBanner && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/90 bg-emerald-50/90 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-950 shadow-2xs"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
+              <span className="truncate sm:whitespace-normal">{statusBanner}</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setStatusBanner('')}
+              aria-label="Dismiss status message"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-100 shrink-0"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-            <span>
-              {t.storagePrefix}
-              {isFirebaseConfigured ? t.firebaseEnabled : t.firebaseOptional}
-            </span>
-            {statusBanner && (
-              <span role="status" className="font-semibold text-green-700">
-                {statusBanner}
-              </span>
-            )}
-          </div>
-        </section>
+        )}
 
         {/* Live Triggered In-App Alert Feed */}
         {inAppAlerts.length > 0 && (
@@ -731,12 +755,12 @@ export default function App() {
               <div
                 key={al.id}
                 role="alert"
-                className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm shadow-xs ${
+                className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-sm ${
                   al.tone === 'expired'
                     ? 'border-red-900 bg-red-900 text-white'
                     : al.tone === 'flash'
                     ? 'border-orange-500 bg-orange-600 text-white'
-                    : 'border-green-300 bg-green-50 text-green-950'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-950'
                 }`}
               >
                 <div>
@@ -758,88 +782,260 @@ export default function App() {
           </div>
         )}
 
-        {/* Operations & Rupee ROI Summary */}
+        {/* Premium Elevated KPI & Financial ROI Cards */}
         <section aria-label="Daily operations summary" className="space-y-3">
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4">
-              <div className="text-xs font-medium text-slate-500">{t.unitsSold}</div>
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
+            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-emerald-50/40 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                  {t.unitsSold}
+                </span>
+                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                  <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </div>
               <div
                 data-testid="kpi-sold-total"
-                className="mt-1 text-2xl sm:text-3xl font-mono-num font-bold text-green-700"
+                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-emerald-700 tracking-tight"
               >
                 {soldTotal}
               </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4">
-              <div className="text-xs font-medium text-slate-500">{t.loggedWaste}</div>
+
+            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-rose-50/40 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                  {t.loggedWaste}
+                </span>
+                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700 border border-rose-200/70">
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </div>
               <div
                 data-testid="kpi-waste-total"
-                className="mt-1 text-2xl sm:text-3xl font-mono-num font-bold text-red-700"
+                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-rose-700 tracking-tight"
               >
                 {wasteTotal}
               </div>
             </div>
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4">
-              <div className="text-xs font-medium text-slate-500">{t.activeBatches}</div>
+
+            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-slate-100/70 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                  {t.activeBatches}
+                </span>
+                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 border border-slate-200/80">
+                  <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </div>
               <div
                 data-testid="kpi-active-count"
-                className="mt-1 text-2xl sm:text-3xl font-mono-num font-bold text-slate-900"
+                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-slate-900 tracking-tight"
               >
                 {activeCount}
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-2xl border border-green-200 bg-green-50/60 p-3.5 sm:p-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-green-900">
-                <IndianRupee className="h-3.5 w-3.5 shrink-0 text-green-700" aria-hidden="true" />
-                <span>{t.moneySavedClearance}</span>
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 via-white to-white p-3.5 sm:p-5 shadow-[0_1px_3px_rgba(5,150,105,0.07)]">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-emerald-950 min-w-0">
+                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-2xs shrink-0">
+                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  </span>
+                  <span className="leading-tight">{t.moneySavedClearance}</span>
+                </div>
+                <span className="hidden sm:inline-flex rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap shrink-0">
+                  ROI +₹
+                </span>
               </div>
               <div
                 data-testid="kpi-clearance-saved"
-                className="mt-1 text-2xl sm:text-3xl font-mono-num font-extrabold text-green-800"
+                className="mt-2 text-xl sm:text-3xl font-mono-num font-extrabold text-emerald-800 tracking-tight"
               >
                 {formatRupees(financial.clearanceSavedRupees)}
               </div>
-              <p className="mt-0.5 text-[11px] text-green-800/80">
+              <p className="mt-0.5 text-[11px] sm:text-xs text-emerald-800/80 leading-snug">
                 {t.savedFromClearanceNote}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-red-200 bg-red-50/50 p-3.5 sm:p-4">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-red-900">
-                <IndianRupee className="h-3.5 w-3.5 shrink-0 text-red-700" aria-hidden="true" />
-                <span>{t.wasteLoss}</span>
+            <div className="rounded-2xl border border-rose-200/90 bg-gradient-to-br from-rose-50/80 via-white to-white p-3.5 sm:p-5 shadow-[0_1px_3px_rgba(225,29,72,0.06)]">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-rose-950 min-w-0">
+                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-rose-600 text-white shadow-2xs shrink-0">
+                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  </span>
+                  <span className="leading-tight">{t.wasteLoss}</span>
+                </div>
+                <span className="hidden sm:inline-flex rounded-full bg-rose-100 border border-rose-200 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 whitespace-nowrap shrink-0">
+                  Loss ₹
+                </span>
               </div>
               <div
                 data-testid="kpi-waste-loss"
-                className="mt-1 text-2xl sm:text-3xl font-mono-num font-extrabold text-red-800"
+                className="mt-2 text-xl sm:text-3xl font-mono-num font-extrabold text-rose-800 tracking-tight"
               >
                 {formatRupees(financial.wasteLossRupees)}
               </div>
-              <p className="mt-0.5 text-[11px] text-red-800/80">
+              <p className="mt-0.5 text-[11px] sm:text-xs text-rose-800/80 leading-snug">
                 {t.fromExpiredBatchesNote}
               </p>
             </div>
           </div>
         </section>
 
-        {/* Responsive 2-column Workspace on Desktop, Single-Column Big-Button Flow on Mobile */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-5 min-w-0">
+        {/* Workspace View Switcher (Desktop Segmented Bar + Mobile All-in-One Scroll Toggle) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            role="tablist"
+            aria-label="Workspace view selector"
+            className="hidden md:inline-flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1 shadow-2xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'all'}
+              onClick={() => setActiveTab('all')}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
+                activeTab === 'all'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              {t.allInOneScroll}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'log'}
+              onClick={() => setActiveTab('log')}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
+                activeTab === 'log'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <PlusCircle className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              {t.quickLogTab}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'board'}
+              onClick={() => setActiveTab('board')}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
+                activeTab === 'board'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <span>{t.liveBoardTab}</span>
+              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-mono-num font-bold text-emerald-800">
+                {activeCount}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'forecast'}
+              onClick={() => setActiveTab('forecast')}
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
+                activeTab === 'forecast'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              {t.forecastTab}
+            </button>
+          </div>
+
+          <div className="flex md:hidden w-full items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-500">
+              {activeTab === 'all'
+                ? t.allInOneScroll
+                : activeTab === 'log'
+                ? t.quickLogTab
+                : activeTab === 'board'
+                ? t.liveBoardTab
+                : t.forecastTab}
+            </span>
+            <button
+              type="button"
+              aria-pressed={activeTab === 'all'}
+              onClick={() =>
+                setActiveTab((prev) => (prev === 'all' ? 'board' : 'all'))
+              }
+              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition whitespace-nowrap ${
+                activeTab === 'all'
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              {t.allInOneScroll}
+            </button>
+          </div>
+        </div>
+
+        {/* Responsive 2-column Workspace in All-in-One Scroll, or Single Focused Tab View */}
+        {activeTab === 'all' ? (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-5 min-w-0">
+              <BatchLogger
+                customBarcodes={customBarcodes}
+                customItems={customItems}
+                defaultCategory={defaultCategoryForShop}
+                lang={lang}
+                t={t}
+                onSaveBarcode={handleSaveBarcode}
+                onSaveCustomItem={handleSaveCustomItem}
+                onAdd={addBatch}
+              />
+            </div>
+
+            <div className="lg:col-span-7 min-w-0 space-y-5">
+              <Board
+                batches={batches}
+                now={now}
+                t={t}
+                onDec={handleDec}
+                onQuickFifoSell={handleQuickFifoSell}
+                onReconcile={handleReconcile}
+                onSoldOut={handleSoldOut}
+                onPoster={setPosterFor}
+                onPrintTag={setPrintTagFor}
+                onRemove={handleRemoveWaste}
+              />
+
+              <Predictor
+                sales={sales}
+                t={t}
+                onLoadDemoSales={handleLoadDemoSales}
+                onFastTest={handleFastTest}
+                onLogSuggested={addBatch}
+              />
+            </div>
+          </div>
+        ) : activeTab === 'log' ? (
+          <div className="mx-auto max-w-2xl">
             <BatchLogger
               customBarcodes={customBarcodes}
               customItems={customItems}
               defaultCategory={defaultCategoryForShop}
+              lang={lang}
               t={t}
               onSaveBarcode={handleSaveBarcode}
               onSaveCustomItem={handleSaveCustomItem}
               onAdd={addBatch}
             />
           </div>
-
-          <div className="lg:col-span-7 min-w-0 space-y-5">
+        ) : activeTab === 'board' ? (
+          <div className="mx-auto max-w-4xl">
             <Board
               batches={batches}
               now={now}
@@ -849,9 +1045,12 @@ export default function App() {
               onReconcile={handleReconcile}
               onSoldOut={handleSoldOut}
               onPoster={setPosterFor}
+              onPrintTag={setPrintTagFor}
               onRemove={handleRemoveWaste}
             />
-
+          </div>
+        ) : (
+          <div className="mx-auto max-w-4xl">
             <Predictor
               sales={sales}
               t={t}
@@ -860,8 +1059,26 @@ export default function App() {
               onLogSuggested={addBatch}
             />
           </div>
-        </div>
+        )}
       </main>
+
+      <SettingsDrawer
+        open={settingsOpen}
+        shopProfile={shopProfile}
+        isFirebaseConfigured={isFirebaseConfigured}
+        t={t}
+        onClose={() => setSettingsOpen(false)}
+        onShopNameChange={handleShopNameChange}
+        onOpenShopSetup={() => setSetupOpen(true)}
+        onExportJson={handleExportJson}
+        onTriggerImportJson={() => importInputRef.current?.click()}
+        onEnableAlerts={handleEnableAlerts}
+        onSendTestAlert={handleSendTestAlert}
+        onOpenReset={() => {
+          setResetConfirmText('');
+          setResetConfirmOpen(true);
+        }}
+      />
 
       {setupOpen && (
         <ShopSetupModal
@@ -878,6 +1095,15 @@ export default function App() {
           batch={posterFor}
           shop={shopProfile.shopName}
           onClose={() => setPosterFor(null)}
+        />
+      )}
+
+      {printTagFor && (
+        <PrintLabelModal
+          batch={printTagFor}
+          shop={shopProfile.shopName}
+          t={t}
+          onClose={() => setPrintTagFor(null)}
         />
       )}
 
@@ -946,6 +1172,25 @@ export default function App() {
           fn();
         }}
         onDismiss={() => setPendingUndo(null)}
+      />
+
+      <TaazaAiAssistant
+        lang={lang}
+        t={t}
+        context={taazaContext}
+        onLogBatch={(payload) => {
+          addBatch(payload);
+          setStatusBanner(
+            `TaazaAI logged ${payload.qty} × ${payload.name} (${payload.hours}h).`
+          );
+        }}
+      />
+
+      <BottomNavBar
+        activeTab={activeTab}
+        activeCount={activeCount}
+        t={t}
+        onSelectTab={(tab) => setActiveTab(tab)}
       />
 
       <OfflineIndicator />

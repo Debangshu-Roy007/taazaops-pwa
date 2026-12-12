@@ -24,7 +24,7 @@ export function UndoToast({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl border border-slate-800 bg-slate-900 px-4 py-3 text-white shadow-xl"
+      className="no-print fixed bottom-[8.25rem] md:bottom-5 left-4 md:left-6 z-50 w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-800 bg-slate-900 px-4 py-3 text-white shadow-xl"
     >
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs sm:text-sm font-semibold leading-snug min-w-0">
