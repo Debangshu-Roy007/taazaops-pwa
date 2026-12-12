@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+@keyframes pulseRed {
+  0%, 100% { background: #ea580c; }
+  50% { background: #dc2626; }
+}
+.flash { animation: pulseRed 1s infinite; }
