@@ -3,6 +3,7 @@ import {
   Barcode,
   BookmarkPlus,
   Camera,
+  CheckCircle2,
   Loader2,
   Plus,
   RotateCcw,
@@ -17,13 +18,17 @@ import {
 } from '../lib/catalog';
 import type { Translations } from '../lib/i18n';
 import { hoursUntilExpiry } from '../lib/operations';
+import { playScanBeep } from '../lib/sound';
 import type {
   BarcodeMapping,
   Category,
   LanguageCode,
   PresetItem,
 } from '../lib/types';
-import { BarcodeScannerModal } from './BarcodeScannerModal';
+import {
+  BarcodeScannerModal,
+  type BarcodeDetectionResult,
+} from './BarcodeScannerModal';
 
 interface BatchLoggerProps {
   customBarcodes: BarcodeMapping[];
@@ -40,6 +45,23 @@ interface BatchLoggerProps {
     qty: number;
     unitPrice?: number;
   }) => void;
+}
+
+const CATEGORY_EMOJI: Record<Category, string> = {
+  'Sweets/Chhena': '🍯',
+  Bakery: '🥐',
+  Dairy: '🥛',
+  'Fried/Savory': '🥟',
+  'Groceries/Dry': '🌾',
+};
+
+interface DetectedBanner {
+  badge: string;
+  itemName: string;
+  category: Category;
+  hours?: number;
+  unitPrice?: number;
+  tip?: string;
 }
 
 export function BatchLogger({
@@ -71,7 +93,7 @@ export function BatchLogger({
   const [error, setError] = useState<string>('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scanNotice, setScanNotice] = useState<string>('');
-  const [snapTip, setSnapTip] = useState<string>('');
+  const [detectedCard, setDetectedCard] = useState<DetectedBanner | null>(null);
   const [snapLoading, setSnapLoading] = useState(false);
 
   const snapInputRef = useRef<HTMLInputElement | null>(null);
@@ -86,7 +108,7 @@ export function BatchLogger({
       setName(first.name);
       setHours(String(first.hours));
       setExpiryDateTime('');
-      setSnapTip('');
+      setDetectedCard(null);
       setUnitPrice(first.defaultPrice ? String(first.defaultPrice) : '');
     }
   }, [defaultCategory]);
@@ -105,7 +127,7 @@ export function BatchLogger({
   const selectCategory = (cat: Category) => {
     setCategory(cat);
     setScanNotice('');
-    setSnapTip('');
+    setDetectedCard(null);
     if (!isCustomMode) {
       const first =
         PRESET_ITEMS.find((i) => i.category === cat) ??
@@ -127,20 +149,31 @@ export function BatchLogger({
     setUnitPrice(preset.defaultPrice ? String(preset.defaultPrice) : '');
     setError('');
     setScanNotice('');
-    setSnapTip('');
+    setDetectedCard(null);
   };
 
-  const handleBarcodeDetected = (res: { name: string; category: Category }) => {
-    // Strictly autofills name and category only (never quantity or shelf life hours)
+  const handleBarcodeDetected = (res: BarcodeDetectionResult) => {
+    playScanBeep();
     setCategory(res.category);
     setName(res.name);
+    if (typeof res.hours === 'number' && res.hours > 0) {
+      setHours(String(res.hours));
+      setExpiryDateTime('');
+    }
+    if (typeof res.unitPrice === 'number' && res.unitPrice > 0) {
+      setUnitPrice(String(res.unitPrice));
+    }
     setIsCustomMode(true);
     setScannerOpen(false);
     setError('');
-    setSnapTip('');
-    setScanNotice(
-      `Barcode autofilled "${res.name}" (${res.category}). Confirm shelf-life hours & quantity.`
-    );
+    setDetectedCard({
+      badge: res.sourceLabel || 'Barcode Scanned',
+      itemName: res.name,
+      category: res.category,
+      hours: res.hours,
+      unitPrice: res.unitPrice,
+    });
+    setScanNotice('');
   };
 
   const handleSnapFile = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -150,7 +183,7 @@ export function BatchLogger({
 
     setError('');
     setScanNotice('');
-    setSnapTip('');
+    setDetectedCard(null);
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       setError(
@@ -167,15 +200,23 @@ export function BatchLogger({
         mimeType,
         language: lang,
       });
+      playScanBeep();
       setCategory(aiRes.category);
       setName(aiRes.itemName);
       setHours(String(aiRes.estimatedShelfLifeHours));
+      if (aiRes.suggestedPriceINR && aiRes.suggestedPriceINR > 0) {
+        setUnitPrice(String(aiRes.suggestedPriceINR));
+      }
       setExpiryDateTime('');
       setIsCustomMode(true);
-      setSnapTip(aiRes.storageTip);
-      setScanNotice(
-        `AI detected "${aiRes.itemName}" (${aiRes.category}) — ${aiRes.estimatedShelfLifeHours}h shelf life. Tap Log Fresh Batch to add.`
-      );
+      setDetectedCard({
+        badge: 'Gemini Vision Detected',
+        itemName: aiRes.itemName,
+        category: aiRes.category,
+        hours: aiRes.estimatedShelfLifeHours,
+        unitPrice: aiRes.suggestedPriceINR,
+        tip: aiRes.storageTip,
+      });
     } catch (err) {
       setError(
         err instanceof Error
@@ -270,7 +311,7 @@ export function BatchLogger({
 
     setError('');
     setScanNotice('');
-    setSnapTip('');
+    setDetectedCard(null);
     setExpiryDateTime('');
     onAdd({
       name: trimmedName,
@@ -287,11 +328,11 @@ export function BatchLogger({
   return (
     <section
       aria-labelledby="logger-heading"
-      className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(15,23,42,0.04),0_8px_24px_-14px_rgba(15,23,42,0.08)]"
+      className="rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 shadow-[0_1px_3px_rgba(15,23,42,0.05),0_12px_28px_-16px_rgba(6,78,59,0.12)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="logger-heading" className="text-lg font-bold tracking-tight text-slate-900">
+          <h2 id="logger-heading" className="text-lg font-extrabold tracking-tight text-slate-900">
             {t.quickBatchLogger}
           </h2>
           <p className="mt-0.5 text-xs text-slate-500">{t.quickBatchSubtitle}</p>
@@ -300,7 +341,7 @@ export function BatchLogger({
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs sm:text-sm font-semibold text-emerald-800 hover:bg-emerald-100/80 active:scale-[0.98] transition whitespace-nowrap"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50/90 px-3 py-2 text-xs sm:text-sm font-bold text-[#064E3B] hover:bg-emerald-100 active:scale-[0.98] transition whitespace-nowrap"
           >
             <Barcode className="h-4 w-4 shrink-0" aria-hidden="true" />
             {t.scanBarcode}
@@ -309,7 +350,7 @@ export function BatchLogger({
             type="button"
             disabled={snapLoading}
             onClick={() => snapInputRef.current?.click()}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:from-emerald-700 hover:to-green-700 disabled:opacity-70 active:scale-[0.98] transition whitespace-nowrap shadow-sm shadow-emerald-600/20"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#064E3B] to-emerald-700 px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:from-emerald-950 hover:to-emerald-800 disabled:opacity-75 active:scale-[0.98] transition whitespace-nowrap shadow-sm shadow-emerald-950/20"
           >
             {snapLoading ? (
               <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
@@ -330,7 +371,18 @@ export function BatchLogger({
         </div>
       </div>
 
-      {/* Category Tabs */}
+      {snapLoading && (
+        <div
+          role="status"
+          data-testid="ai-snap-loading"
+          className="mt-4 flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm font-semibold text-[#064E3B]"
+        >
+          <Loader2 className="h-4 w-4 animate-spin text-[#064E3B] shrink-0" aria-hidden="true" />
+          <span>{t.scanningVision}</span>
+        </div>
+      )}
+
+      {/* Category Tabs with Domain Food Icons */}
       <div className="mt-5">
         <span className="block text-xs font-semibold text-slate-600 mb-2">
           {t.stepCategory}
@@ -344,13 +396,14 @@ export function BatchLogger({
                 type="button"
                 onClick={() => selectCategory(cat)}
                 aria-pressed={active}
-                className={`min-h-[44px] rounded-xl px-3.5 py-2 text-sm font-semibold transition active:scale-[0.98] whitespace-nowrap shrink-0 ${
+                className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold transition-all active:scale-[0.98] whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
-                    : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200/80'
+                    ? 'bg-[#064E3B] text-white shadow-md shadow-emerald-950/20 -translate-y-0.5'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200/80 border border-slate-200/70'
                 }`}
               >
-                {t.categories[cat]}
+                <span aria-hidden="true">{CATEGORY_EMOJI[cat]}</span>
+                <span>{t.categories[cat]}</span>
               </button>
             );
           })}
@@ -371,12 +424,12 @@ export function BatchLogger({
                 setName('');
                 setUnitPrice('');
                 setScanNotice('');
-                setSnapTip('');
+                setDetectedCard(null);
               }
             }}
-            className={`min-h-[36px] inline-flex items-center gap-1 rounded-xl px-3 text-xs font-semibold transition whitespace-nowrap ${
+            className={`min-h-[36px] inline-flex items-center gap-1 rounded-xl px-3 text-xs font-bold transition whitespace-nowrap ${
               isCustomMode
-                ? 'border border-emerald-600 bg-emerald-50 text-emerald-800 shadow-2xs'
+                ? 'border border-[#064E3B] bg-emerald-50 text-[#064E3B] shadow-2xs'
                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
@@ -396,8 +449,8 @@ export function BatchLogger({
                 aria-pressed={selected}
                 className={`min-h-[54px] flex flex-col items-start justify-center rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] ${
                   selected
-                    ? 'border-emerald-600 bg-emerald-50/80 text-emerald-950 ring-1 ring-emerald-500/25 shadow-2xs'
-                    : 'border-slate-200/90 bg-slate-50/60 text-slate-800 hover:border-slate-300 hover:bg-slate-100/80'
+                    ? 'border-[#064E3B] bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-700/20 shadow-2xs'
+                    : 'border-slate-200/90 bg-slate-50/70 text-slate-800 hover:border-slate-300 hover:bg-slate-100/80'
                 }`}
               >
                 <span className="text-sm font-bold leading-tight">{item.name}</span>
@@ -412,16 +465,38 @@ export function BatchLogger({
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
-        {(scanNotice || snapTip) && (
+        {detectedCard && (
           <div
             role="status"
             data-testid="ai-snap-notice"
-            className="rounded-xl border border-green-200 bg-green-50 px-3.5 py-2.5 text-xs font-medium text-green-900 space-y-1"
+            className="rounded-xl border border-emerald-300 bg-gradient-to-r from-emerald-50 to-white p-3.5 text-xs text-emerald-950 shadow-2xs space-y-1"
           >
-            {scanNotice && <p>{scanNotice}</p>}
-            {snapTip && (
-              <p className="font-semibold text-green-800">Tip: {snapTip}</p>
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#064E3B]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {detectedCard.badge}
+              </span>
+              <span className="font-mono-num font-bold text-emerald-800">
+                {detectedCard.hours ? `${detectedCard.hours}h` : ''}
+                {detectedCard.unitPrice ? ` · ₹${detectedCard.unitPrice}` : ''}
+              </span>
+            </div>
+            <p className="font-bold text-sm text-slate-900">
+              {detectedCard.itemName} · {t.categories[detectedCard.category]}
+            </p>
+            {detectedCard.tip && (
+              <p className="text-emerald-800 font-medium">Tip: {detectedCard.tip}</p>
             )}
+          </div>
+        )}
+
+        {scanNotice && !detectedCard && (
+          <div
+            role="status"
+            data-testid="ai-snap-notice"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-950"
+          >
+            {scanNotice}
           </div>
         )}
 
@@ -441,7 +516,7 @@ export function BatchLogger({
                 setError('');
               }}
               placeholder={t.itemNamePlaceholder}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 focus:border-green-600 focus:outline-none"
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-medium text-slate-900 focus:border-[#064E3B] focus:outline-none"
             />
           </div>
 
@@ -460,7 +535,7 @@ export function BatchLogger({
                 setError('');
               }}
               placeholder={t.unitPricePlaceholder}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-[#064E3B] focus:outline-none"
             />
           </div>
         </div>
@@ -482,7 +557,7 @@ export function BatchLogger({
                 setExpiryDateTime('');
                 setError('');
               }}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-green-600 focus:outline-none"
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-bold text-slate-900 focus:border-[#064E3B] focus:outline-none"
             />
           </div>
 
@@ -498,7 +573,7 @@ export function BatchLogger({
               type="datetime-local"
               value={expiryDateTime}
               onChange={(e) => handleExpiryDateTimeChange(e.target.value)}
-              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-medium text-slate-900 focus:border-green-600 focus:outline-none"
+              className="mt-1 w-full min-h-[46px] rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono-num font-medium text-slate-900 focus:border-[#064E3B] focus:outline-none"
             />
           </div>
         </div>
@@ -509,7 +584,7 @@ export function BatchLogger({
             onClick={handleSaveAsPreset}
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition"
           >
-            <BookmarkPlus className="h-3.5 w-3.5 text-green-700" aria-hidden="true" />
+            <BookmarkPlus className="h-3.5 w-3.5 text-[#064E3B]" aria-hidden="true" />
             {t.saveCustomPreset}
           </button>
         )}
@@ -525,9 +600,9 @@ export function BatchLogger({
                 setHours(String(h));
                 setExpiryDateTime('');
               }}
-              className={`min-h-[38px] rounded-lg px-3 text-xs font-mono-num font-semibold transition ${
+              className={`min-h-[38px] rounded-lg px-3 text-xs font-mono-num font-bold transition ${
                 Number(hours) === h
-                  ? 'bg-slate-900 text-white'
+                  ? 'bg-[#064E3B] text-white shadow-xs'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
@@ -561,7 +636,7 @@ export function BatchLogger({
                   setQty((prev) => Math.max(0, prev) + chip);
                   setError('');
                 }}
-                className="min-h-[48px] rounded-xl border border-emerald-200/90 bg-emerald-50/80 text-base font-mono-num font-bold text-emerald-800 hover:bg-emerald-100/90 hover:border-emerald-300 active:scale-[0.97] transition shadow-2xs"
+                className="min-h-[48px] rounded-xl border border-emerald-200/90 bg-emerald-50/90 text-base font-mono-num font-bold text-[#064E3B] hover:bg-emerald-100 hover:border-emerald-400 active:scale-[0.97] transition shadow-2xs"
               >
                 +{chip}
               </button>
@@ -579,21 +654,24 @@ export function BatchLogger({
                 setQty(Math.max(0, Number(e.target.value) || 0));
                 setError('');
               }}
-              className="w-32 min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-base font-mono-num font-bold text-slate-900 focus:border-emerald-600 focus:outline-none"
+              className="w-32 min-h-[46px] rounded-xl border border-slate-300 bg-white px-3.5 text-base font-mono-num font-bold text-slate-900 focus:border-[#064E3B] focus:outline-none"
             />
             <span className="text-sm text-slate-500">{t.unitsInBatch}</span>
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="text-sm font-medium text-red-600">
+          <p
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs sm:text-sm font-medium text-rose-700"
+          >
             {error}
           </p>
         )}
 
         <button
           type="submit"
-          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 px-5 py-3 text-base font-bold text-white shadow-md shadow-emerald-600/20 hover:from-emerald-700 hover:to-green-700 active:scale-[0.99] transition"
+          className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#064E3B] to-emerald-700 px-5 py-3 text-base font-bold text-white shadow-md shadow-emerald-950/20 hover:from-emerald-950 hover:to-emerald-800 active:scale-[0.99] transition"
         >
           <Plus className="h-5 w-5" aria-hidden="true" />
           {t.logFreshBatch} ({qty} {t.units})
@@ -603,6 +681,7 @@ export function BatchLogger({
       {scannerOpen && (
         <BarcodeScannerModal
           customBarcodes={customBarcodes}
+          lang={lang}
           onSaveBarcode={onSaveBarcode}
           onDetected={handleBarcodeDetected}
           onClose={() => setScannerOpen(false)}

@@ -120,7 +120,7 @@ export function Predictor({
                 onClick={() => setCondition(item.key)}
                 className={`min-h-[44px] rounded-xl px-3 py-2 text-xs sm:text-sm font-bold transition active:scale-[0.98] whitespace-nowrap ${
                   active
-                    ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/20'
+                    ? 'bg-[#064E3B] text-white shadow-sm shadow-emerald-950/20'
                     : 'bg-slate-100/90 text-slate-700 hover:bg-slate-200/80'
                 }`}
               >
@@ -209,7 +209,7 @@ export function Predictor({
                       })
                     }
                     aria-label={`Log ${adjustedQty} units of ${row.item}`}
-                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-[0.97] transition whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl bg-[#064E3B] px-3.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-900 active:scale-[0.97] transition whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     {t.logBtn}

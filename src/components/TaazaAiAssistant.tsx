@@ -234,12 +234,12 @@ export function TaazaAiAssistant({
           aria-label={t.taazaAiTitle}
           className="fixed bottom-[8.25rem] md:bottom-20 right-4 md:right-5 z-50 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-slate-200/90 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[70vh]"
         >
-          <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-emerald-700 to-green-700 px-4 py-3 text-white">
+          <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-[#064E3B] to-[#0F172A] px-4 py-3 text-white">
             <div className="min-w-0">
               <h3 className="text-sm font-bold leading-tight truncate">
                 {t.taazaAiTitle}
               </h3>
-              <p className="text-[11px] text-green-100 truncate">
+              <p className="text-[11px] text-emerald-100 truncate">
                 Live board, ₹ ROI &amp; voice batch logger
               </p>
             </div>
@@ -309,7 +309,7 @@ export function TaazaAiAssistant({
                 <div
                   className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs sm:text-sm leading-relaxed ${
                     msg.role === 'user'
-                      ? 'bg-green-600 text-white font-medium'
+                      ? 'bg-[#064E3B] text-white font-medium'
                       : 'bg-white border border-slate-200 text-slate-800'
                   }`}
                 >
@@ -380,7 +380,7 @@ export function TaazaAiAssistant({
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
         aria-label={t.taazaAiTitle}
-        className="fixed bottom-[4.5rem] right-4 md:bottom-5 md:right-5 z-40 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-gradient-to-r from-emerald-600 to-green-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-900/25 ring-1 ring-white/20 hover:from-emerald-700 hover:to-green-700 active:scale-[0.97] transition"
+        className="fixed bottom-[4.5rem] right-4 md:bottom-5 md:right-5 z-40 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-gradient-to-r from-[#064E3B] to-emerald-700 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-950/30 ring-1 ring-white/25 hover:from-emerald-950 hover:to-emerald-800 active:scale-[0.97] transition"
       >
         <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
         <span>TaazaAI</span>

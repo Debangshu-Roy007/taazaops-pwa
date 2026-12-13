@@ -44,7 +44,7 @@ export function BottomNavBar({
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1 transition ${
                 isActive
-                  ? 'text-emerald-700 bg-emerald-50/90'
+                  ? 'text-[#064E3B] bg-emerald-50'
                   : 'text-slate-500 hover:text-slate-900'
               }`}
             >
@@ -60,7 +60,7 @@ export function BottomNavBar({
                     data-testid="bottom-nav-active-badge"
                     className={`ml-1 inline-flex min-w-[18px] h-[18px] items-center justify-center rounded-full px-1 text-[10px] font-mono-num font-bold ${
                       isActive
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-[#064E3B] text-white'
                         : 'bg-slate-200 text-slate-800'
                     }`}
                   >

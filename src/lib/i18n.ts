@@ -102,6 +102,14 @@ export interface Translations {
   backupRestoreSection: string;
   alertsSection: string;
   dangerZoneSection: string;
+  muteSound: string;
+  unmuteSound: string;
+  scanningVision: string;
+  soldOne: string;
+  clearance50Off: string;
+  clearance50Active: string;
+  expiredAction: string;
+  whatsappShare: string;
   categories: Record<Category, string>;
   shopTypes: Record<ShopType, string>;
   tierLabels: Record<FreshnessTierKey, string>;
@@ -211,6 +219,14 @@ const EN: Translations = {
   backupRestoreSection: 'Backup & Device Sync',
   alertsSection: 'Alerts & Notifications',
   dangerZoneSection: 'Reset Shop Data',
+  muteSound: 'Mute sound effects',
+  unmuteSound: 'Unmute sound effects',
+  scanningVision: 'Scanning food with Gemini Vision...',
+  soldOne: '-1 Sold',
+  clearance50Off: 'Clearance 50% Off',
+  clearance50Active: '50% Off Active',
+  expiredAction: 'Expired',
+  whatsappShare: 'WhatsApp Promo',
   categories: {
     'Sweets/Chhena': 'Sweets/Chhena',
     Bakery: 'Bakery',
@@ -336,6 +352,14 @@ const HI: Translations = {
   backupRestoreSection: 'बैकअप व डेटा',
   alertsSection: 'अलर्ट व सूचनाएँ',
   dangerZoneSection: 'डेटा रीसेट',
+  muteSound: 'साउंड बंद करें',
+  unmuteSound: 'साउंड चालू करें',
+  scanningVision: 'Gemini Vision से फोटो स्कैन हो रही है...',
+  soldOne: '-1 बिका',
+  clearance50Off: 'क्लियरेंस 50% छूट',
+  clearance50Active: '50% छूट चालू',
+  expiredAction: 'ख़राब / समाप्त',
+  whatsappShare: 'WhatsApp शेयर',
   categories: {
     'Sweets/Chhena': 'मिठाई / छेना',
     Bakery: 'बेकरी',
@@ -461,6 +485,14 @@ const BN: Translations = {
   backupRestoreSection: 'ব্যাকআপ ও ডেটা',
   alertsSection: 'অ্যালার্ট ও নোটিফিকেশন',
   dangerZoneSection: 'ডেটা রিসেট',
+  muteSound: 'সাউন্ড বন্ধ করুন',
+  unmuteSound: 'সাউন্ড চালু করুন',
+  scanningVision: 'Gemini Vision দিয়ে ছবি স্ক্যান হচ্ছে...',
+  soldOne: '-1 বিক্রি',
+  clearance50Off: 'ক্লিয়ারেন্স ৫০% ছাড়',
+  clearance50Active: '৫০% ছাড় চালু',
+  expiredAction: 'মেয়াদোত্তীর্ণ',
+  whatsappShare: 'WhatsApp শেয়ার',
   categories: {
     'Sweets/Chhena': 'মিষ্টি / ছানা',
     Bakery: 'বেকারি',

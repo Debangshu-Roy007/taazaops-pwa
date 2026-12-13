@@ -10,6 +10,8 @@ import {
   Store,
   Trash2,
   TrendingUp,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { BatchLogger } from './components/BatchLogger';
@@ -30,7 +32,13 @@ import {
   syncAllBatchesToCloud,
   syncBatchToCloud,
 } from './lib/firebaseSync';
-import { getFreshnessTier, pctElapsed, remainingMs } from './lib/freshness';
+import {
+  formatCountdown,
+  getFreshnessTier,
+  pctElapsed,
+  remainingMs,
+  sortBatchesByShortestRemaining,
+} from './lib/freshness';
 import { predictDemand, toDateKey } from './lib/forecast';
 import { getTranslations, LANGUAGE_OPTIONS } from './lib/i18n';
 import {
@@ -42,6 +50,7 @@ import {
 } from './lib/notifications';
 import {
   applyFifoSale,
+  buildWhatsAppPromoMessage,
   canConfirmReset,
   computeFinancialSummary,
   formatRupees,
@@ -49,6 +58,12 @@ import {
   reconcileBatchRemaining,
   serializeBackup,
 } from './lib/operations';
+import { formatValidityTime } from './lib/poster';
+import {
+  playCashChime,
+  playWarningAlert,
+  setSoundMuted as applyEngineMute,
+} from './lib/sound';
 import * as store from './lib/storage';
 import type {
   BarcodeMapping,
@@ -59,6 +74,7 @@ import type {
   SaleRecord,
   ShopProfile,
   ShopType,
+  WasteRecord,
 } from './lib/types';
 
 interface InAppAlert {
@@ -84,7 +100,7 @@ function makeRecordId(prefix: string): string {
 export default function App() {
   const [batches, setBatches] = useState<Batch[]>(store.loadBatches);
   const [sales, setSales] = useState<SaleRecord[]>(store.loadSales);
-  const [waste, setWaste] = useState(store.loadWaste);
+  const [waste, setWaste] = useState<WasteRecord[]>(store.loadWaste);
   const [shopProfile, setShopProfile] = useState<ShopProfile>(
     store.loadShopProfile
   );
@@ -99,6 +115,11 @@ export default function App() {
     store.loadCustomItems
   );
   const [lang, setLang] = useState<LanguageCode>(store.loadLanguage);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => {
+    const muted = store.loadSoundMuted();
+    applyEngineMute(muted);
+    return muted;
+  });
   const [now, setNow] = useState<number>(Date.now);
   const [posterFor, setPosterFor] = useState<Batch | null>(null);
   const [printTagFor, setPrintTagFor] = useState<Batch | null>(null);
@@ -131,6 +152,10 @@ export default function App() {
   useEffect(() => store.saveCustomBarcodes(customBarcodes), [customBarcodes]);
   useEffect(() => store.saveCustomItems(customItems), [customItems]);
   useEffect(() => store.saveLanguage(lang), [lang]);
+  useEffect(() => {
+    applyEngineMute(soundMuted);
+    store.saveSoundMuted(soundMuted);
+  }, [soundMuted]);
 
   // Auto-dismiss Undo toast after 5 seconds
   useEffect(() => {
@@ -162,9 +187,10 @@ export default function App() {
     );
   };
 
-  // Local alerts: fire once at 75% and once at 95%
+  // Local alerts + Web Audio double-chime at 75% Clearance, 90% Urgent, and 95% Expired
   useEffect(() => {
     let changed = false;
+    let shouldChime = false;
     const triggered: InAppAlert[] = [];
 
     const next = batchesRef.current.map((b) => {
@@ -174,16 +200,28 @@ export default function App() {
 
       if (pct >= 95 && !b.alerted95) {
         copy.alerted95 = true;
+        copy.alerted90 = true;
         copy.alerted75 = true;
         changed = true;
+        shouldChime = true;
         const title = `EXPIRED: ${b.name}`;
         const body = `${b.qty} units past shelf life. Remove and log waste.`;
         localNotify(title, body, `${b.id}-95`);
         triggered.push({ id: `${b.id}-95`, tone: 'expired', title, body });
         syncBatchToCloud(copy, shopId);
+      } else if (pct >= 90 && !b.alerted90) {
+        copy.alerted90 = true;
+        copy.alerted75 = true;
+        changed = true;
+        shouldChime = true;
+        const title = `URGENT 90%: ${b.name}`;
+        const body = `${b.qty} units nearly expired. Run 50% Off Clearance now!`;
+        triggered.push({ id: `${b.id}-90`, tone: 'flash', title, body });
+        syncBatchToCloud(copy, shopId);
       } else if (pct >= 75 && !b.alerted75) {
         copy.alerted75 = true;
         changed = true;
+        shouldChime = true;
         const title = `Flash discount: ${b.name}`;
         const body = `${b.qty} units left. Make a clearance poster!`;
         localNotify(title, body, `${b.id}-75`);
@@ -197,6 +235,9 @@ export default function App() {
       setBatches(next);
       store.saveBatches(next);
       triggered.forEach(pushInAppAlert);
+      if (shouldChime) {
+        playWarningAlert();
+      }
     }
   }, [now, shopId]);
 
@@ -261,10 +302,12 @@ export default function App() {
       createdAt: timestamp,
       expiresAt: timestamp + hours * 3_600_000,
       alerted75: false,
+      alerted90: false,
       alerted95: false,
       shopId,
     };
     updateBatches((prev) => [...prev, newBatch], newBatch);
+    playCashChime();
   };
 
   const recordSale = (
@@ -291,15 +334,90 @@ export default function App() {
     return saleId;
   };
 
+  const effectiveUnitPrice = (batch: Batch): number | undefined => {
+    if (typeof batch.unitPrice !== 'number' || batch.unitPrice <= 0) {
+      return undefined;
+    }
+    if (batch.discounted50) {
+      return Math.max(1, Math.round(batch.unitPrice * 0.5));
+    }
+    return batch.unitPrice;
+  };
+
   const handleDec = (batch: Batch, amount: number) => {
     const sold = Math.min(amount, batch.qty);
-    const isClearance = pctElapsed(batch, Date.now()) >= 75;
-    recordSale(batch.name, batch.category, sold, batch.unitPrice, isClearance);
+    if (sold <= 0) return;
+    const isClearance =
+      Boolean(batch.discounted50) || pctElapsed(batch, Date.now()) >= 75;
+    recordSale(
+      batch.name,
+      batch.category,
+      sold,
+      effectiveUnitPrice(batch),
+      isClearance
+    );
     const updated: Batch = { ...batch, qty: batch.qty - sold };
     updateBatches(
       (prev) => prev.map((x) => (x.id === batch.id ? updated : x)),
       updated
     );
+    playCashChime();
+  };
+
+  const handleClearance50 = (batch: Batch) => {
+    const nextState = !batch.discounted50;
+    const updated: Batch = { ...batch, discounted50: nextState };
+    updateBatches(
+      (prev) => prev.map((x) => (x.id === batch.id ? updated : x)),
+      updated
+    );
+    if (nextState) {
+      playCashChime();
+      setStatusBanner(
+        `Applied 50% OFF clearance pricing to ${batch.name}${
+          batch.unitPrice
+            ? ` (₹${Math.max(1, Math.round(batch.unitPrice * 0.5))}/unit)`
+            : ''
+        }. Sales now count toward Clearance Savings.`
+      );
+    } else {
+      setStatusBanner(`Removed 50% clearance tag from ${batch.name}.`);
+    }
+  };
+
+  const handleShareWhatsApp = async (batch: Batch) => {
+    const promo = buildWhatsAppPromoMessage({
+      shopName: shopProfile.shopName,
+      itemName: batch.name,
+      qty: batch.qty,
+      unitPrice: batch.unitPrice,
+      validUntil: formatValidityTime(batch.expiresAt),
+      discountLabel: batch.discounted50 ? '50% OFF' : 'FLASH CLEARANCE',
+    });
+
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: `${batch.name} Clearance — ${shopProfile.shopName}`,
+          text: promo,
+        });
+        setStatusBanner(`Shared promo for ${batch.name}.`);
+        return;
+      } catch {
+        // Fall through to clipboard + status notice
+      }
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(promo);
+        setStatusBanner(`Copied WhatsApp clearance message for ${batch.name}!`);
+        return;
+      }
+    } catch {
+      // Ignore clipboard failures
+    }
+    setStatusBanner(promo);
   };
 
   const handleQuickFifoSell = (itemName: string, amount: number) => {
@@ -313,14 +431,17 @@ export default function App() {
         item: batchBefore.name,
         category: batchBefore.category,
         qty: soldQty,
-        unitPrice: batchBefore.unitPrice,
-        clearanceSaved: pctElapsed(batchBefore, currentMs) >= 75,
+        unitPrice: effectiveUnitPrice(batchBefore),
+        clearanceSaved:
+          Boolean(batchBefore.discounted50) ||
+          pctElapsed(batchBefore, currentMs) >= 75,
       })
     );
     setSales((prev) => [...prev, ...newRecords]);
     setBatches(res.nextBatches);
     store.saveBatches(res.nextBatches);
     res.touchedBatches.forEach((b) => syncBatchToCloud(b, shopId));
+    playCashChime();
     setStatusBanner(
       `FIFO sold ${res.soldCount} ${itemName} from oldest active batch${
         res.touchedBatches.length > 1 ? 'es' : ''
@@ -335,14 +456,16 @@ export default function App() {
         physicalRemaining
       );
       if (soldDiff > 0) {
-        const isClearance = pctElapsed(batch, Date.now()) >= 75;
+        const isClearance =
+          Boolean(batch.discounted50) || pctElapsed(batch, Date.now()) >= 75;
         recordSale(
           batch.name,
           batch.category,
           soldDiff,
-          batch.unitPrice,
+          effectiveUnitPrice(batch),
           isClearance
         );
+        playCashChime();
       }
       updateBatches(
         (prev) => prev.map((x) => (x.id === batch.id ? updatedBatch : x)),
@@ -360,12 +483,13 @@ export default function App() {
 
   const handleSoldOut = (batch: Batch) => {
     const batchSnapshot = { ...batch };
-    const isClearance = pctElapsed(batch, Date.now()) >= 75;
+    const isClearance =
+      Boolean(batch.discounted50) || pctElapsed(batch, Date.now()) >= 75;
     const saleId = recordSale(
       batch.name,
       batch.category,
       batch.qty,
-      batch.unitPrice,
+      effectiveUnitPrice(batch),
       isClearance
     );
     const updated: Batch = { ...batch, qty: 0 };
@@ -373,6 +497,7 @@ export default function App() {
       (prev) => prev.map((x) => (x.id === batch.id ? updated : x)),
       updated
     );
+    playCashChime();
 
     setPendingUndo({
       id: makeRecordId('undo'),
@@ -449,10 +574,12 @@ export default function App() {
       createdAt: timestamp,
       expiresAt: timestamp + 60_000,
       alerted75: false,
+      alerted90: false,
       alerted95: false,
       shopId,
     };
     updateBatches((prev) => [...prev, demoBatch], demoBatch);
+    playCashChime();
     setStatusBanner(
       '1-Minute Fast Test Batch added (₹15/unit): reaches 75% Flash Discount in 45s, 95% Expired in 57s.'
     );
@@ -535,6 +662,7 @@ export default function App() {
   const handleSendTestAlert = async () => {
     const res = await sendTestAlert();
     setStatusBanner(res.msg);
+    playWarningAlert();
     pushInAppAlert({
       id: `test-${Date.now()}`,
       tone: 'info',
@@ -578,7 +706,10 @@ export default function App() {
 
   const soldTotal = sales.reduce((acc, s) => acc + s.qty, 0);
   const wasteTotal = waste.reduce((acc, w) => acc + w.qty, 0);
-  const activeCount = batches.filter((b) => b.qty > 0).length;
+  const activeSorted = sortBatchesByShortestRemaining(batches);
+  const activeCount = activeSorted.length;
+  const soonestBatch = activeSorted[0] ?? null;
+  const urgentCount = activeSorted.filter((b) => pctElapsed(b, now) >= 75).length;
   const financial = computeFinancialSummary(sales, waste);
 
   const todayDate = new Date(now);
@@ -605,29 +736,25 @@ export default function App() {
       clearanceSavedRupees: financial.clearanceSavedRupees,
       wasteLossRupees: financial.wasteLossRupees,
     },
-    activeBatches: batches
-      .filter((b) => b.qty > 0)
-      .sort((a, b) => a.expiresAt - b.expiresAt)
-      .slice(0, 20)
-      .map((b) => {
-        const pct = pctElapsed(b, now);
-        const tier = getFreshnessTier(pct);
-        return {
-          name: b.name,
-          category: b.category,
-          qty: b.qty,
-          remainingMinutes: Math.round(remainingMs(b, now) / 60_000),
-          pctElapsed: Math.round(pct),
-          tier: tier.badgeText,
-          unitPrice: b.unitPrice,
-        };
-      }),
+    activeBatches: activeSorted.slice(0, 20).map((b) => {
+      const pct = pctElapsed(b, now);
+      const tier = getFreshnessTier(pct);
+      return {
+        name: b.name,
+        category: b.category,
+        qty: b.qty,
+        remainingMinutes: Math.round(remainingMs(b, now) / 60_000),
+        pctElapsed: Math.round(pct),
+        tier: tier.badgeText,
+        unitPrice: b.unitPrice,
+      };
+    }),
     todayForecast,
     tomorrowForecast,
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 pb-28 md:pb-20">
+    <div className="min-h-screen bg-[#F6F8F7] text-slate-900 pb-28 md:pb-20">
       {/* Hidden Backup Import File Input (triggered from Settings Drawer) */}
       <input
         ref={importInputRef}
@@ -639,31 +766,20 @@ export default function App() {
       />
 
       {/* Sleek Sticky Glassmorphic Header */}
-      <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl">
+      <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 bg-white/88 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-2.5 min-w-0">
             <a
               href="/"
-              className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-[#064E3B] whitespace-nowrap shrink-0"
             >
               <img src="/icon-192.png" alt="" className="h-7 w-7 rounded-lg shadow-2xs" />
               <span className="font-display">TaazaOps</span>
             </a>
 
-            <button
-              type="button"
-              onClick={() => setSetupOpen(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-slate-100/80 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200/70 transition max-w-[240px] truncate"
-            >
-              <Store className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-              <span className="truncate">{shopProfile.shopName}</span>
-              <span className="text-slate-400" aria-hidden="true">·</span>
-              <span className="text-slate-500 truncate">{t.shopTypes[shopProfile.shopType]}</span>
-            </button>
-
             <span
               data-testid="header-active-badge"
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-200/90 bg-emerald-50 px-2.5 py-0.5 text-xs font-mono-num font-bold text-emerald-800 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-mono-num font-bold text-[#064E3B] whitespace-nowrap shrink-0"
             >
               <span>{activeCount}</span>
               <span className="hidden md:inline font-sans font-semibold">
@@ -672,7 +788,27 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="header-sound-toggle"
+              aria-label={soundMuted ? t.unmuteSound : t.muteSound}
+              aria-pressed={soundMuted}
+              onClick={() => setSoundMuted((prev) => !prev)}
+              title={soundMuted ? t.unmuteSound : t.muteSound}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl border transition shrink-0 ${
+                soundMuted
+                  ? 'border-slate-200 bg-slate-100 text-slate-500 hover:text-slate-800'
+                  : 'border-emerald-200 bg-emerald-50 text-[#064E3B] hover:bg-emerald-100'
+              }`}
+            >
+              {soundMuted ? (
+                <VolumeX className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Volume2 className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
             <div
               role="group"
               aria-label="Language switcher"
@@ -689,7 +825,7 @@ export default function App() {
                     onClick={() => setLang(opt.code)}
                     className={`min-h-[34px] rounded-lg px-2 sm:px-2.5 text-xs font-bold transition whitespace-nowrap ${
                       active
-                        ? 'bg-white text-emerald-800 shadow-xs'
+                        ? 'bg-[#064E3B] text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -703,9 +839,9 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={t.settings}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-slate-800 shadow-2xs hover:bg-slate-100 active:scale-[0.98] transition whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3.5 text-xs sm:text-sm font-bold text-slate-800 shadow-2xs hover:bg-slate-100 active:scale-[0.98] transition whitespace-nowrap shrink-0"
             >
-              <Settings className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <Settings className="h-4 w-4 text-[#064E3B] shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">{t.settings}</span>
             </button>
           </div>
@@ -713,35 +849,154 @@ export default function App() {
       </header>
 
       <main className="no-print mx-auto max-w-6xl px-4 sm:px-6 pt-4 sm:pt-6 space-y-5">
-        {/* Compact Shop Context Pill on Mobile */}
-        <div className="flex sm:hidden items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setSetupOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs max-w-full truncate"
-          >
-            <Store className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-            <span className="truncate">{shopProfile.shopName}</span>
-            <span className="text-slate-400" aria-hidden="true">·</span>
-            <span className="text-emerald-700 shrink-0">{t.shopTypes[shopProfile.shopType]}</span>
-          </button>
-        </div>
+        {/* Deep-Emerald & Slate Hero Operations Banner + Bento KPI Summary */}
+        <section
+          aria-label="Daily operations summary"
+          className="rounded-3xl bg-gradient-to-br from-[#064E3B] via-[#065F46] to-[#0F172A] p-4 sm:p-6 text-white shadow-[0_18px_40px_-20px_rgba(6,78,59,0.55)] border border-emerald-800/60 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-emerald-100/90">
+                <button
+                  type="button"
+                  onClick={() => setSetupOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 font-bold text-white transition"
+                >
+                  <Store className="h-3.5 w-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-[200px] sm:max-w-xs">{shopProfile.shopName}</span>
+                  <span className="text-emerald-200/70" aria-hidden="true">·</span>
+                  <span className="text-emerald-200">{t.shopTypes[shopProfile.shopType]}</span>
+                </button>
+                {activeCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-100">
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true" />
+                    <span className="font-mono-num">
+                      {soonestBatch
+                        ? `Next: ${soonestBatch.name} (${formatCountdown(remainingMs(soonestBatch, now))})`
+                        : `${activeCount} active`}
+                    </span>
+                  </span>
+                )}
+              </div>
+              {urgentCount > 0 && (
+                <p className="mt-1.5 text-xs sm:text-sm font-semibold text-amber-200">
+                  {urgentCount} urgent tray{urgentCount > 1 ? 's' : ''} at 75%+ clearance window — share promo or apply 50% Off below.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="rounded-2xl border border-white/12 bg-white/10 backdrop-blur-xs p-3 sm:p-4">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-emerald-100/90 truncate">
+                  {t.unitsSold}
+                </span>
+                <TrendingUp className="hidden sm:block h-4 w-4 text-emerald-300 shrink-0" aria-hidden="true" />
+              </div>
+              <div
+                data-testid="kpi-sold-total"
+                className="mt-1 text-2xl sm:text-3xl font-mono-num font-extrabold text-white tracking-tight"
+              >
+                {soldTotal}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/12 bg-white/10 backdrop-blur-xs p-3 sm:p-4">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-rose-100/90 truncate">
+                  {t.loggedWaste}
+                </span>
+                <Trash2 className="hidden sm:block h-4 w-4 text-rose-300 shrink-0" aria-hidden="true" />
+              </div>
+              <div
+                data-testid="kpi-waste-total"
+                className="mt-1 text-2xl sm:text-3xl font-mono-num font-extrabold text-rose-200 tracking-tight"
+              >
+                {wasteTotal}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/12 bg-white/10 backdrop-blur-xs p-3 sm:p-4">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] sm:text-xs font-semibold text-slate-200 truncate">
+                  {t.activeBatches}
+                </span>
+                <Activity className="hidden sm:block h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+              </div>
+              <div
+                data-testid="kpi-active-count"
+                className="mt-1 text-2xl sm:text-3xl font-mono-num font-extrabold text-white tracking-tight"
+              >
+                {activeCount}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="rounded-2xl border border-emerald-300/35 bg-white text-slate-900 p-3.5 sm:p-4 shadow-sm">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-[#064E3B] min-w-0">
+                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-[#064E3B] text-white shrink-0">
+                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  </span>
+                  <span className="leading-tight">{t.moneySavedClearance}</span>
+                </div>
+                <span className="hidden sm:inline-flex rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-[#064E3B] whitespace-nowrap shrink-0">
+                  ROI +₹
+                </span>
+              </div>
+              <div
+                data-testid="kpi-clearance-saved"
+                className="mt-1.5 text-xl sm:text-3xl font-mono-num font-extrabold text-[#064E3B] tracking-tight"
+              >
+                {formatRupees(financial.clearanceSavedRupees)}
+              </div>
+              <p className="mt-0.5 text-[11px] sm:text-xs text-slate-600 leading-snug">
+                {t.savedFromClearanceNote}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-rose-300/40 bg-white text-slate-900 p-3.5 sm:p-4 shadow-sm">
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-[#9F1239] min-w-0">
+                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-[#E11D48] text-white shrink-0">
+                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  </span>
+                  <span className="leading-tight">{t.wasteLoss}</span>
+                </div>
+                <span className="hidden sm:inline-flex rounded-lg bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-[#E11D48] whitespace-nowrap shrink-0">
+                  Loss ₹
+                </span>
+              </div>
+              <div
+                data-testid="kpi-waste-loss"
+                className="mt-1.5 text-xl sm:text-3xl font-mono-num font-extrabold text-[#E11D48] tracking-tight"
+              >
+                {formatRupees(financial.wasteLossRupees)}
+              </div>
+              <p className="mt-0.5 text-[11px] sm:text-xs text-slate-600 leading-snug">
+                {t.fromExpiredBatchesNote}
+              </p>
+            </div>
+          </div>
+        </section>
 
         {/* Transient Action Feedback Banner */}
         {statusBanner && (
           <div
             role="status"
-            className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200/90 bg-emerald-50/90 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-950 shadow-2xs"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#064E3B] shadow-2xs"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" aria-hidden="true" />
+              <CheckCircle2 className="h-4 w-4 text-[#064E3B] shrink-0" aria-hidden="true" />
               <span className="truncate sm:whitespace-normal">{statusBanner}</span>
             </div>
             <button
               type="button"
               onClick={() => setStatusBanner('')}
               aria-label="Dismiss status message"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-emerald-800 hover:bg-emerald-100 shrink-0"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#064E3B] hover:bg-emerald-100 shrink-0"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -757,10 +1012,10 @@ export default function App() {
                 role="alert"
                 className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-sm ${
                   al.tone === 'expired'
-                    ? 'border-red-900 bg-red-900 text-white'
+                    ? 'border-[#9F1239] bg-[#9F1239] text-white'
                     : al.tone === 'flash'
-                    ? 'border-orange-500 bg-orange-600 text-white'
-                    : 'border-emerald-300 bg-emerald-50 text-emerald-950'
+                    ? 'border-[#D97706] bg-gradient-to-r from-[#D97706] to-[#E11D48] text-white'
+                    : 'border-emerald-300 bg-emerald-50 text-[#064E3B]'
                 }`}
               >
                 <div>
@@ -782,116 +1037,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Premium Elevated KPI & Financial ROI Cards */}
-        <section aria-label="Daily operations summary" className="space-y-3">
-          <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5">
-            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-emerald-50/40 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                  {t.unitsSold}
-                </span>
-                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                  <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-              </div>
-              <div
-                data-testid="kpi-sold-total"
-                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-emerald-700 tracking-tight"
-              >
-                {soldTotal}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-rose-50/40 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                  {t.loggedWaste}
-                </span>
-                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-700 border border-rose-200/70">
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-              </div>
-              <div
-                data-testid="kpi-waste-total"
-                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-rose-700 tracking-tight"
-              >
-                {wasteTotal}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-slate-200/90 bg-gradient-to-br from-white via-white to-slate-100/70 p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
-                  {t.activeBatches}
-                </span>
-                <span className="hidden sm:inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-700 border border-slate-200/80">
-                  <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-                </span>
-              </div>
-              <div
-                data-testid="kpi-active-count"
-                className="mt-1.5 text-2xl sm:text-3xl font-mono-num font-extrabold text-slate-900 tracking-tight"
-              >
-                {activeCount}
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
-            <div className="rounded-2xl border border-emerald-200/90 bg-gradient-to-br from-emerald-50/90 via-white to-white p-3.5 sm:p-5 shadow-[0_1px_3px_rgba(5,150,105,0.07)]">
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-emerald-950 min-w-0">
-                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-2xs shrink-0">
-                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
-                  </span>
-                  <span className="leading-tight">{t.moneySavedClearance}</span>
-                </div>
-                <span className="hidden sm:inline-flex rounded-full bg-emerald-100 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 whitespace-nowrap shrink-0">
-                  ROI +₹
-                </span>
-              </div>
-              <div
-                data-testid="kpi-clearance-saved"
-                className="mt-2 text-xl sm:text-3xl font-mono-num font-extrabold text-emerald-800 tracking-tight"
-              >
-                {formatRupees(financial.clearanceSavedRupees)}
-              </div>
-              <p className="mt-0.5 text-[11px] sm:text-xs text-emerald-800/80 leading-snug">
-                {t.savedFromClearanceNote}
-              </p>
-            </div>
-
-            <div className="rounded-2xl border border-rose-200/90 bg-gradient-to-br from-rose-50/80 via-white to-white p-3.5 sm:p-5 shadow-[0_1px_3px_rgba(225,29,72,0.06)]">
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold text-rose-950 min-w-0">
-                  <span className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-rose-600 text-white shadow-2xs shrink-0">
-                    <IndianRupee className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
-                  </span>
-                  <span className="leading-tight">{t.wasteLoss}</span>
-                </div>
-                <span className="hidden sm:inline-flex rounded-full bg-rose-100 border border-rose-200 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 whitespace-nowrap shrink-0">
-                  Loss ₹
-                </span>
-              </div>
-              <div
-                data-testid="kpi-waste-loss"
-                className="mt-2 text-xl sm:text-3xl font-mono-num font-extrabold text-rose-800 tracking-tight"
-              >
-                {formatRupees(financial.wasteLossRupees)}
-              </div>
-              <p className="mt-0.5 text-[11px] sm:text-xs text-rose-800/80 leading-snug">
-                {t.fromExpiredBatchesNote}
-              </p>
-            </div>
-          </div>
-        </section>
-
         {/* Workspace View Switcher (Desktop Segmented Bar + Mobile All-in-One Scroll Toggle) */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
             role="tablist"
             aria-label="Workspace view selector"
-            className="hidden md:inline-flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-slate-100/90 p-1 shadow-2xs"
+            className="hidden md:inline-flex items-center gap-1 rounded-2xl border border-slate-200/90 bg-white p-1 shadow-2xs"
           >
             <button
               type="button"
@@ -900,11 +1051,11 @@ export default function App() {
               onClick={() => setActiveTab('all')}
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
                 activeTab === 'all'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-[#064E3B] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <LayoutGrid className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
               {t.allInOneScroll}
             </button>
             <button
@@ -914,11 +1065,11 @@ export default function App() {
               onClick={() => setActiveTab('log')}
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
                 activeTab === 'log'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-[#064E3B] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <PlusCircle className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
               {t.quickLogTab}
             </button>
             <button
@@ -928,13 +1079,19 @@ export default function App() {
               onClick={() => setActiveTab('board')}
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
                 activeTab === 'board'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-[#064E3B] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Activity className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
               <span>{t.liveBoardTab}</span>
-              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-mono-num font-bold text-emerald-800">
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-mono-num font-bold ${
+                  activeTab === 'board'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-emerald-100 text-[#064E3B]'
+                }`}
+              >
                 {activeCount}
               </span>
             </button>
@@ -945,17 +1102,17 @@ export default function App() {
               onClick={() => setActiveTab('forecast')}
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition whitespace-nowrap ${
                 activeTab === 'forecast'
-                  ? 'bg-white text-slate-900 shadow-xs'
+                  ? 'bg-[#064E3B] text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <BarChart3 className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
               {t.forecastTab}
             </button>
           </div>
 
           <div className="flex md:hidden w-full items-center justify-between gap-2">
-            <span className="text-xs font-bold text-slate-500">
+            <span className="text-xs font-bold text-slate-600">
               {activeTab === 'all'
                 ? t.allInOneScroll
                 : activeTab === 'log'
@@ -972,7 +1129,7 @@ export default function App() {
               }
               className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition whitespace-nowrap ${
                 activeTab === 'all'
-                  ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                  ? 'border-[#064E3B] bg-[#064E3B] text-white'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
               }`}
             >
@@ -1005,9 +1162,11 @@ export default function App() {
                 t={t}
                 onDec={handleDec}
                 onQuickFifoSell={handleQuickFifoSell}
+                onClearance50={handleClearance50}
                 onReconcile={handleReconcile}
                 onSoldOut={handleSoldOut}
                 onPoster={setPosterFor}
+                onShareWhatsApp={handleShareWhatsApp}
                 onPrintTag={setPrintTagFor}
                 onRemove={handleRemoveWaste}
               />
@@ -1042,9 +1201,11 @@ export default function App() {
               t={t}
               onDec={handleDec}
               onQuickFifoSell={handleQuickFifoSell}
+              onClearance50={handleClearance50}
               onReconcile={handleReconcile}
               onSoldOut={handleSoldOut}
               onPoster={setPosterFor}
+              onShareWhatsApp={handleShareWhatsApp}
               onPrintTag={setPrintTagFor}
               onRemove={handleRemoveWaste}
             />

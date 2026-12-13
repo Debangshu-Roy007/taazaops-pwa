@@ -36,7 +36,9 @@ export interface Batch {
   createdAt: number;
   expiresAt: number;
   alerted75: boolean;
+  alerted90?: boolean;
   alerted95: boolean;
+  discounted50?: boolean;
   shopId?: string;
   pushed75?: boolean;
   pushed95?: boolean;

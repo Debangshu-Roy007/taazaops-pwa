@@ -20,6 +20,7 @@ const KEYS = {
   customBarcodes: 'taazaops_barcodes_v1',
   customItems: 'taazaops_custom_items_v1',
   language: 'taazaops_lang_v1',
+  soundMuted: 'taazaops_sound_muted_v1',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -159,6 +160,22 @@ export function loadLanguage(): LanguageCode {
 export function saveLanguage(lang: LanguageCode): void {
   try {
     localStorage.setItem(KEYS.language, lang);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSoundMuted(): boolean {
+  try {
+    return localStorage.getItem(KEYS.soundMuted) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveSoundMuted(muted: boolean): void {
+  try {
+    localStorage.setItem(KEYS.soundMuted, muted ? 'true' : 'false');
   } catch {
     // ignore
   }

@@ -4,6 +4,7 @@ import {
   applyFifoSale,
   applyForecastMultiplier,
   buildBatchLabelPayload,
+  buildWhatsAppPromoMessage,
   canConfirmReset,
   computeFinancialSummary,
   formatRupees,
@@ -139,6 +140,9 @@ test('canConfirmReset requires typing RESET and i18n dictionaries stay populated
     assert.ok(dict.liveBoardTab.length > 0);
     assert.ok(dict.forecastTab.length > 0);
     assert.ok(dict.allInOneScroll.length > 0);
+    assert.ok(dict.scanningVision.length > 0);
+    assert.ok(dict.clearance50Off.length > 0);
+    assert.ok(dict.whatsappShare.length > 0);
   }
 });
 
@@ -154,5 +158,17 @@ test('hoursUntilExpiry calculates positive rounded hours and rejects past dates'
   assert.equal(qrPayload.id, 'qr-test-1');
   assert.equal(qrPayload.item, 'Fresh Chhena');
   assert.equal(qrPayload.shop, 'Shanti Bakery');
+
+  const promo = buildWhatsAppPromoMessage({
+    shopName: 'Shanti Sweets',
+    itemName: 'Rasgulla',
+    qty: 12,
+    unitPrice: 20,
+    validUntil: '08:30 PM',
+  });
+  assert.ok(promo.includes('Shanti Sweets'));
+  assert.ok(promo.includes('Rasgulla'));
+  assert.ok(promo.includes('50% OFF'));
+  assert.ok(promo.includes('₹10/unit'));
 });
 

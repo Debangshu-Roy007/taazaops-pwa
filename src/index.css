@@ -3,7 +3,10 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #f6f8f7;
+    color: #0f172a;
     letter-spacing: -0.01em;
+    -webkit-tap-highlight-color: transparent;
   }
 
   h1, h2, h3, .font-display {
@@ -24,11 +27,11 @@
 
 @keyframes pulseRed {
   0%, 100% {
-    background-color: #ea580c;
+    background-color: #d97706;
     color: #ffffff;
   }
   50% {
-    background-color: #dc2626;
+    background-color: #e11d48;
     color: #ffffff;
   }
 }

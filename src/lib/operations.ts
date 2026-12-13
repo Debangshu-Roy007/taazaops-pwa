@@ -320,3 +320,26 @@ export function buildBatchLabelPayload(batch: Batch, shopName: string): string {
     expiresAt: new Date(batch.expiresAt).toISOString(),
   });
 }
+
+export function buildWhatsAppPromoMessage(params: {
+  shopName: string;
+  itemName: string;
+  qty: number;
+  unitPrice?: number;
+  validUntil: string;
+  discountLabel?: string;
+}): string {
+  const discount = params.discountLabel?.trim() || '50% OFF';
+  const hasPrice =
+    typeof params.unitPrice === 'number' &&
+    Number.isFinite(params.unitPrice) &&
+    params.unitPrice > 0;
+  const halfPrice = hasPrice
+    ? Math.max(1, Math.round((params.unitPrice as number) * 0.5))
+    : null;
+  const priceLine = halfPrice
+    ? ` (Now ₹${halfPrice}/unit, MRP ₹${Math.round(params.unitPrice as number)})`
+    : '';
+
+  return `FLASH CLEARANCE at ${params.shopName}: Fresh ${params.itemName} — ${discount}${priceLine}! Only ${params.qty} left until ${params.validUntil}. Grab yours at the counter!`;
+}

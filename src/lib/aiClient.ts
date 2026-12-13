@@ -4,7 +4,18 @@ export interface AiSnapResult {
   itemName: string;
   category: Category;
   estimatedShelfLifeHours: number;
+  suggestedPriceINR?: number;
   storageTip: string;
+}
+
+export interface AiBarcodeResult {
+  barcode: string;
+  itemName: string;
+  category: Category;
+  estimatedShelfLifeHours: number;
+  suggestedPriceINR?: number;
+  brandOrPack?: string;
+  source: 'openfoodfacts+ai' | 'ai-only';
 }
 
 export interface AiChatLogAction {
@@ -65,10 +76,13 @@ function readBlobAsBase64(blob: Blob): Promise<string> {
   });
 }
 
+/**
+ * Resize/compress uploaded food photos client-side to max 800px width, JPEG 0.8 quality.
+ */
 export async function compressImageToBase64(
   file: File
 ): Promise<{ imageBase64: string; mimeType: string }> {
-  const maxDim = 1024;
+  const maxWidth = 800;
 
   try {
     const objectUrl = URL.createObjectURL(file);
@@ -80,9 +94,11 @@ export async function compressImageToBase64(
         el.src = objectUrl;
       });
 
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const targetW = Math.max(1, Math.round((img.width || 512) * scale));
-      const targetH = Math.max(1, Math.round((img.height || 512) * scale));
+      const naturalW = img.naturalWidth || img.width || 800;
+      const naturalH = img.naturalHeight || img.height || 600;
+      const scale = naturalW > maxWidth ? maxWidth / naturalW : 1;
+      const targetW = Math.max(1, Math.round(naturalW * scale));
+      const targetH = Math.max(1, Math.round(naturalH * scale));
 
       const canvas = document.createElement('canvas');
       canvas.width = targetW;
@@ -90,7 +106,7 @@ export async function compressImageToBase64(
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.drawImage(img, 0, 0, targetW, targetH);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
         const base64 = dataUrl.split(',')[1] || '';
         if (base64) {
           return { imageBase64: base64, mimeType: 'image/jpeg' };
@@ -143,11 +159,62 @@ export async function requestAiSnap(params: {
     );
   }
 
+  const price = Number(data.suggestedPriceINR);
   return {
     itemName: data.itemName || 'Fresh Batch',
     category: data.category || 'Sweets/Chhena',
     estimatedShelfLifeHours: Number(data.estimatedShelfLifeHours) || 8,
+    suggestedPriceINR: Number.isFinite(price) && price > 0 ? price : undefined,
     storageTip: data.storageTip || 'Store covered away from direct heat.',
+  };
+}
+
+export async function requestBarcodeLookup(params: {
+  barcode: string;
+  language: LanguageCode;
+}): Promise<AiBarcodeResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error(
+      'You are offline. Enter item details manually or scan a saved shop barcode.'
+    );
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/ai/barcode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error(
+      'Could not reach barcode lookup service. You can save this barcode manually below.'
+    );
+  }
+
+  const data = (await res.json().catch(() => ({}))) as Partial<AiBarcodeResult> & {
+    error?: string;
+    openFoodFactsName?: string;
+  };
+  if (!res.ok) {
+    const err = new Error(
+      data.error || 'Barcode AI lookup failed. Save item details manually below.'
+    ) as Error & { openFoodFactsName?: string };
+    if (data.openFoodFactsName) {
+      err.openFoodFactsName = data.openFoodFactsName;
+    }
+    throw err;
+  }
+
+  const price = Number(data.suggestedPriceINR);
+  return {
+    barcode: params.barcode,
+    itemName: data.itemName || 'Packaged Item',
+    category: data.category || 'Groceries/Dry',
+    estimatedShelfLifeHours: Number(data.estimatedShelfLifeHours) || 24,
+    suggestedPriceINR: Number.isFinite(price) && price > 0 ? price : undefined,
+    brandOrPack: data.brandOrPack,
+    source: data.source || 'ai-only',
   };
 }
 
