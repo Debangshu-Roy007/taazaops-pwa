@@ -155,7 +155,8 @@ export async function requestAiSnap(params: {
   };
   if (!res.ok) {
     throw new Error(
-      data.error || 'AI photo estimate failed. You can enter the item manually.'
+      data.error ||
+        `AI photo estimate failed (HTTP ${res.status}). You can enter the item manually.`
     );
   }
 
@@ -198,7 +199,8 @@ export async function requestBarcodeLookup(params: {
   };
   if (!res.ok) {
     const err = new Error(
-      data.error || 'Barcode AI lookup failed. Save item details manually below.'
+      data.error ||
+        `Barcode AI lookup failed (HTTP ${res.status}). Save item details manually below.`
     ) as Error & { openFoodFactsName?: string };
     if (data.openFoodFactsName) {
       err.openFoodFactsName = data.openFoodFactsName;
@@ -246,7 +248,9 @@ export async function requestTaazaAiChat(params: {
     error?: string;
   };
   if (!res.ok) {
-    throw new Error(data.error || 'TaazaAI could not answer right now.');
+    throw new Error(
+      data.error || `TaazaAI could not answer right now (HTTP ${res.status}).`
+    );
   }
 
   return {
