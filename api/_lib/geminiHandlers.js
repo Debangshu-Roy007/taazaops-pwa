@@ -1,18 +1,30 @@
-import type { IncomingMessage, ServerResponse } from 'http';
-import {
-  GoogleGenAI,
-  ThinkingLevel,
-  Type,
-  type GenerateContentParameters,
-} from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+
+/**
+ * @typedef {Object} HandlerResult
+ * @property {number} status
+ * @property {Record<string, unknown>} body
+ */
+
+/**
+ * @typedef {import('http').IncomingMessage & { body?: unknown }} NodeServerlessRequest
+ */
+
+/**
+ * @typedef {import('http').ServerResponse & {
+ *   status?: (code: number) => NodeServerlessResponse;
+ *   json?: (data: unknown) => unknown;
+ * }} NodeServerlessResponse
+ */
 
 const MODEL_CANDIDATES = [
   'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
-] as const;
+];
 
-let cachedWorkingModel: string | null = null;
+/** @type {string | null} */
+let cachedWorkingModel = null;
 
 const ALLOWED_CATEGORIES = [
   'Sweets/Chhena',
@@ -20,7 +32,7 @@ const ALLOWED_CATEGORIES = [
   'Dairy',
   'Fried/Savory',
   'Groceries/Dry',
-] as const;
+];
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -30,24 +42,10 @@ const ALLOWED_MIME_TYPES = new Set([
   'image/heif',
 ]);
 
-export interface HandlerResult {
-  status: number;
-  body: Record<string, unknown>;
-}
-
-export interface NodeServerlessRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-export interface NodeServerlessResponse extends ServerResponse {
-  status?: (code: number) => NodeServerlessResponse;
-  json?: (data: unknown) => unknown;
-}
-
 const MISSING_KEY_MESSAGE =
   'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Vercel Environment Variables (or Settings > Secrets) and redeploy.';
 
-function getAiClient(): GoogleGenAI | null {
+function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     return null;
@@ -62,7 +60,10 @@ function getAiClient(): GoogleGenAI | null {
   });
 }
 
-function normalizeCategory(raw: unknown): (typeof ALLOWED_CATEGORIES)[number] {
+/**
+ * @param {unknown} raw
+ */
+function normalizeCategory(raw) {
   if (typeof raw === 'string') {
     const exact = ALLOWED_CATEGORIES.find(
       (c) => c.toLowerCase() === raw.trim().toLowerCase()
@@ -72,7 +73,10 @@ function normalizeCategory(raw: unknown): (typeof ALLOWED_CATEGORIES)[number] {
   return 'Sweets/Chhena';
 }
 
-function isModelNotFoundError(err: unknown): boolean {
+/**
+ * @param {unknown} err
+ */
+function isModelNotFoundError(err) {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   return (
     msg.includes('404') ||
@@ -82,15 +86,17 @@ function isModelNotFoundError(err: unknown): boolean {
   );
 }
 
-async function generateWithFallback(
-  ai: GoogleGenAI,
-  params: Omit<GenerateContentParameters, 'model'>
-) {
+/**
+ * @param {GoogleGenAI} ai
+ * @param {Omit<import('@google/genai').GenerateContentParameters, 'model'>} params
+ */
+async function generateWithFallback(ai, params) {
   const candidates = cachedWorkingModel
     ? [cachedWorkingModel, ...MODEL_CANDIDATES.filter((m) => m !== cachedWorkingModel)]
     : [...MODEL_CANDIDATES];
 
-  let lastError: unknown;
+  /** @type {unknown} */
+  let lastError;
   for (const model of candidates) {
     try {
       const config =
@@ -121,28 +127,39 @@ async function generateWithFallback(
   throw lastError;
 }
 
-function parseJsonSafe(raw: string): Record<string, unknown> {
+/**
+ * @param {string} raw
+ * @returns {Record<string, unknown>}
+ */
+function parseJsonSafe(raw) {
   const trimmed = raw
     .trim()
     .replace(/^```json\s*/i, '')
     .replace(/^```\s*/i, '')
     .replace(/```\s*$/i, '')
     .trim();
-  return JSON.parse(trimmed || '{}') as Record<string, unknown>;
+  return JSON.parse(trimmed || '{}');
 }
 
-function extractErrorDetails(err: unknown): { status: number; message: string } {
+/**
+ * @param {unknown} err
+ */
+function extractErrorDetails(err) {
   const rawMsg = err instanceof Error ? err.message : 'Unexpected Gemini API error.';
   let msg = rawMsg;
   try {
-    const parsed = JSON.parse(rawMsg) as { error?: { message?: string } };
+    const parsed = JSON.parse(rawMsg);
     if (parsed?.error?.message) {
       msg = parsed.error.message;
     }
   } catch {
     // keep rawMsg
   }
-  if (msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')) {
+  if (
+    msg.includes('403') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('API_KEY_INVALID')
+  ) {
     return {
       status: 403,
       message:
@@ -161,16 +178,10 @@ function extractErrorDetails(err: unknown): { status: number; message: string } 
   };
 }
 
-interface OpenFoodFactsProduct {
-  productName?: string;
-  brands?: string;
-  categories?: string;
-  quantity?: string;
-}
-
-async function fetchOpenFoodFactsProduct(
-  barcode: string
-): Promise<OpenFoodFactsProduct | null> {
+/**
+ * @param {string} barcode
+ */
+async function fetchOpenFoodFactsProduct(barcode) {
   try {
     const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
       barcode
@@ -183,30 +194,27 @@ async function fetchOpenFoodFactsProduct(
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return null;
-    const json = (await response.json()) as {
-      status?: number;
-      product?: {
-        product_name?: string;
-        brands?: string;
-        categories?: string;
-        quantity?: string;
-      };
-    };
-    if (json.status !== 1 || !json.product?.product_name?.trim()) {
+    const json = await response.json();
+    if (json?.status !== 1 || !json?.product?.product_name?.trim()) {
       return null;
     }
     return {
-      productName: json.product.product_name.trim(),
-      brands: json.product.brands?.trim(),
-      categories: json.product.categories?.trim(),
-      quantity: json.product.quantity?.trim(),
+      productName: String(json.product.product_name).trim(),
+      brands: json.product.brands ? String(json.product.brands).trim() : undefined,
+      categories: json.product.categories
+        ? String(json.product.categories).trim()
+        : undefined,
+      quantity: json.product.quantity ? String(json.product.quantity).trim() : undefined,
     };
   } catch {
     return null;
   }
 }
 
-export function handleHealth(): HandlerResult {
+/**
+ * @returns {HandlerResult}
+ */
+export function handleHealth() {
   return {
     status: 200,
     body: {
@@ -216,7 +224,11 @@ export function handleHealth(): HandlerResult {
   };
 }
 
-export async function handleAiSnap(rawBody: unknown): Promise<HandlerResult> {
+/**
+ * @param {unknown} rawBody
+ * @returns {Promise<HandlerResult>}
+ */
+export async function handleAiSnap(rawBody) {
   const ai = getAiClient();
   if (!ai) {
     return {
@@ -226,7 +238,9 @@ export async function handleAiSnap(rawBody: unknown): Promise<HandlerResult> {
   }
 
   const body =
-    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    rawBody && typeof rawBody === 'object'
+      ? /** @type {Record<string, unknown>} */ (rawBody)
+      : {};
   const { imageBase64, mimeType, language } = body;
 
   if (typeof imageBase64 !== 'string' || !imageBase64.trim()) {
@@ -333,9 +347,15 @@ export async function handleAiSnap(rawBody: unknown): Promise<HandlerResult> {
   }
 }
 
-export async function handleAiBarcode(rawBody: unknown): Promise<HandlerResult> {
+/**
+ * @param {unknown} rawBody
+ * @returns {Promise<HandlerResult>}
+ */
+export async function handleAiBarcode(rawBody) {
   const body =
-    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    rawBody && typeof rawBody === 'object'
+      ? /** @type {Record<string, unknown>} */ (rawBody)
+      : {};
   const { barcode } = body;
   const cleanCode = typeof barcode === 'string' ? barcode.trim() : '';
   if (!cleanCode || cleanCode.length > 64) {
@@ -436,7 +456,11 @@ export async function handleAiBarcode(rawBody: unknown): Promise<HandlerResult> 
   }
 }
 
-export async function handleAiChat(rawBody: unknown): Promise<HandlerResult> {
+/**
+ * @param {unknown} rawBody
+ * @returns {Promise<HandlerResult>}
+ */
+export async function handleAiChat(rawBody) {
   const ai = getAiClient();
   if (!ai) {
     return {
@@ -446,7 +470,9 @@ export async function handleAiChat(rawBody: unknown): Promise<HandlerResult> {
   }
 
   const body =
-    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    rawBody && typeof rawBody === 'object'
+      ? /** @type {Record<string, unknown>} */ (rawBody)
+      : {};
   const { message, language, context } = body;
 
   if (typeof message !== 'string' || !message.trim()) {
@@ -512,25 +538,9 @@ export async function handleAiChat(rawBody: unknown): Promise<HandlerResult> {
         ? parsed.reply.trim()
         : 'Done.';
 
-    const rawAction = parsed.logAction as
-      | {
-          shouldLog?: unknown;
-          itemName?: unknown;
-          category?: unknown;
-          shelfLifeHours?: unknown;
-          qty?: unknown;
-          unitPrice?: unknown;
-        }
-      | undefined;
-
-    let sanitizedAction: {
-      shouldLog: boolean;
-      itemName?: string;
-      category?: (typeof ALLOWED_CATEGORIES)[number];
-      shelfLifeHours?: number;
-      qty?: number;
-      unitPrice?: number;
-    } = { shouldLog: false };
+    const rawAction = /** @type {Record<string, unknown> | undefined} */ (parsed.logAction);
+    /** @type {{ shouldLog: boolean; itemName?: string; category?: string; shelfLifeHours?: number; qty?: number; unitPrice?: number }} */
+    let sanitizedAction = { shouldLog: false };
 
     if (rawAction?.shouldLog === true) {
       const qty = Math.round(Number(rawAction.qty));
@@ -564,7 +574,11 @@ export async function handleAiChat(rawBody: unknown): Promise<HandlerResult> {
   }
 }
 
-export async function parseRequestBody(req: NodeServerlessRequest): Promise<unknown> {
+/**
+ * @param {NodeServerlessRequest} req
+ * @returns {Promise<unknown>}
+ */
+export async function parseRequestBody(req) {
   if (req.body !== undefined) {
     if (typeof req.body === 'string') {
       try {
@@ -577,11 +591,12 @@ export async function parseRequestBody(req: NodeServerlessRequest): Promise<unkn
   }
 
   return await new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    /** @type {Buffer[]} */
+    const chunks = [];
     let totalBytes = 0;
     const maxBytes = 10_500_000;
 
-    req.on('data', (chunk: Buffer | string) => {
+    req.on('data', (chunk) => {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       totalBytes += buf.length;
       if (totalBytes > maxBytes) {
@@ -609,11 +624,12 @@ export async function parseRequestBody(req: NodeServerlessRequest): Promise<unkn
   });
 }
 
-export function sendJson(
-  res: NodeServerlessResponse,
-  status: number,
-  body: Record<string, unknown>
-): void {
+/**
+ * @param {NodeServerlessResponse} res
+ * @param {number} status
+ * @param {Record<string, unknown>} body
+ */
+export function sendJson(res, status, body) {
   if (typeof res.status === 'function') {
     const out = res.status(status);
     if (out && typeof out.json === 'function') {
@@ -626,14 +642,16 @@ export function sendJson(
   res.end(JSON.stringify(body));
 }
 
-export function createVercelHandler(
-  allowedMethod: 'GET' | 'POST',
-  handler: (body: unknown) => Promise<HandlerResult> | HandlerResult
-) {
-  return async function vercelHandler(
-    req: NodeServerlessRequest,
-    res: NodeServerlessResponse
-  ): Promise<void> {
+/**
+ * @param {'GET' | 'POST'} allowedMethod
+ * @param {(body: unknown) => Promise<HandlerResult> | HandlerResult} handler
+ */
+export function createVercelHandler(allowedMethod, handler) {
+  /**
+   * @param {NodeServerlessRequest} req
+   * @param {NodeServerlessResponse} res
+   */
+  return async function vercelHandler(req, res) {
     if (req.method === 'OPTIONS') {
       res.setHeader('Allow', `${allowedMethod}, OPTIONS`);
       res.statusCode = 204;
@@ -647,7 +665,8 @@ export function createVercelHandler(
       return;
     }
 
-    let body: unknown = {};
+    /** @type {unknown} */
+    let body = {};
     if (allowedMethod === 'POST') {
       try {
         body = await parseRequestBody(req);
